@@ -1,0 +1,4 @@
+/target/
+/.venv/
+/.local/
+__pycache__/

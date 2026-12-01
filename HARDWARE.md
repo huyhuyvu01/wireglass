@@ -1,0 +1,23 @@
+# Hardware verification
+
+Run on December 1, 2026. The device was already trusted and Developer Mode was enabled. Apple display and touch services were present at the first connection, so first-time setup prompts and developer image installation were outside this hardware run.
+
+| Host | Device | Codec | Result |
+| --- | --- | --- | --- |
+| Ubuntu 24.04.5 LTS, x86_64, kernel 7.0.0-43-generic, X11 | iPhone 14 Plus (`iPhone14,8`), iOS 27.0.1 (24A446) | HEVC Main, `hev1.1.6.L150.B0` | USB discovery, live mirroring, portrait tap and drag, rotation, landscape tap and drag, physical USB reconnect and touch after reconnect passed. |
+| Ubuntu | iPad | Pending | Build ran on Ubuntu. iPad hardware checks pending. |
+| Windows x64 | iPhone | Pending | Native Windows build and hardware checks pending. |
+| Windows x64 | iPad | Pending | Native Windows build and hardware checks pending. |
+
+## Ubuntu observations
+
+- The host's `usbmuxd` (1.1.1-5~exp3ubuntu2.1) listed one USB device. Paired Lockdown identified the model, iOS version and build.
+- The sidecar decoded the first live HEVC keyframe. Its touch request opened the Utilities folder. GPUI independently decoded, rendered, rotated and resized the prerecorded HEVC fixture.
+- From the GPUI mirror, a click navigated back from Auto-Lock. A drag in Settings scrolled the list in portrait.
+- With Safari physically rotated to landscape, the viewer changed from a 740 × 1600 decoded image to 1600 × 740. A viewer click focused Safari's address bar and a drag scrolled its Start Page. The viewer's Rotate Right button returned Safari to portrait.
+- During a physical unplug and replug, the original window moved through `WaitingUsb → Connecting → Live` with the same app process and session ID. The resumed stream negotiated the same HEVC profile. A viewer click focused the address bar and brought up the iPhone keyboard after reconnect.
+- Automated checks passed for Rust framing, input coordinate transforms, Python framing, prerecorded HEVC decode, protocol errors, and stopping and starting a session.
+
+The pinned Python dependencies also resolved for Windows x64/Python 3.12.
+
+The built app is in `target/debug/wireglass`. Device identifiers and phone screenshots are excluded from this record.
