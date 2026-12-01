@@ -81,7 +81,15 @@ def decode(source, target):
             for frame in decoder.decode(packet):
                 timed = metadata.pop(frame.pts, header)
                 w, h, rotation, raw = decoded_image(frame, timed)
+                # Fit to the reported display in its current orientation. The
+                # encoded frame can change size while mirroring the same display.
+                dw, dh = timed["display_width"], timed["display_height"]
+                if not (dw and dh):
+                    dw, dh = w, h
+                elif timed["rotation"] % 180 == 90:
+                    dw, dh = dh, dw
                 write_message(target, {"type": "picture", "width": w, "height": h,
+                                       "display_width": dw, "display_height": dh,
                                        "rotation": rotation, "received_us": timed["received_us"]}, raw)
         except av.error.InvalidDataError as exc:
             print(f"decoder dropped an invalid {header['codec']} access unit: {exc}", file=sys.stderr)

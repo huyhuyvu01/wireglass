@@ -1,5 +1,6 @@
 """Black-box framing and recorded HEVC decode checks. No USB device is needed."""
 
+from fractions import Fraction
 import io
 from pathlib import Path
 import struct
@@ -7,9 +8,31 @@ import subprocess
 import sys
 import unittest
 
+import av
+from PIL import Image, ImageDraw
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "sidecar"))
 from wire import read_message, write_message
+
+
+def hevc_keyframe(width, height, banner=False):
+    encoder = av.CodecContext.create("libx265", "w")
+    encoder.width, encoder.height = width, height
+    encoder.pix_fmt = "yuv420p"
+    encoder.time_base = Fraction(1, 24)
+    encoder.options = {
+        "preset": "ultrafast", "tune": "zerolatency",
+        "x265-params": "log-level=error:pools=1:frame-threads=1:keyint=1:repeat-headers=1",
+    }
+    image = Image.new("RGB", (width, height), (28, 52, 68))
+    if banner:
+        draw = ImageDraw.Draw(image)
+        draw.rounded_rectangle((width // 6, height // 10, width * 5 // 6, height // 5),
+                               radius=20, fill=(222, 235, 242))
+    frame = av.VideoFrame.from_image(image)
+    frame.pts = 0
+    return b"".join(bytes(packet) for packet in encoder.encode(frame) + encoder.encode())
 
 
 class Peer:
@@ -87,6 +110,34 @@ class ProtocolTest(unittest.TestCase):
         backend.send("start", session=2, device="recorded")
         backend.until("state", state="live", session=2)
         backend.until("video", session=2, rotation=0, keyframe=True)
+
+    def test_landscape_display_size_is_stable_during_notification(self):
+        decoder = Peer("decode.py")
+        self.addCleanup(decoder.close)
+        full = hevc_keyframe(1280, 2784)
+        notification = hevc_keyframe(1280, 2768, banner=True)
+
+        pictures = []
+        for sequence, (packet, rotation) in enumerate([
+            (full, -90), (notification, -90), (full, -90), (full, 0),
+        ]):
+            write_message(decoder.process.stdin, {
+                "type": "video", "session": 1, "epoch": 1, "codec": "hevc",
+                "rotation": rotation, "display_width": 1284, "display_height": 2778,
+                "received_us": sequence,
+            }, packet)
+            picture, pixels = decoder.until("picture")
+            decoder.until("decoded")
+            self.assertEqual(len(pixels), picture["width"] * picture["height"] * 4)
+            pictures.append(picture)
+
+        self.assertNotEqual(pictures[0]["height"], pictures[1]["height"])
+        # The old viewer fitted to the decoded size when no display size was sent.
+        self.assertEqual(
+            [(picture.get("display_width", picture["width"]),
+              picture.get("display_height", picture["height"])) for picture in pictures],
+            [(2778, 1284), (2778, 1284), (2778, 1284), (1284, 2778)],
+        )
 
 
 if __name__ == "__main__":

@@ -32,4 +32,4 @@ Every header is an object with integer `v: 1` and a string `type`. The header li
 
 `rtp_timestamp` is the source's unsigned wrapping 32-bit RTP timestamp. `received_us` is the backend's monotonic arrival clock in microseconds, with an arbitrary origin. Consumers should reset their timing baseline at each `connecting`. The prototype emits HEVC and puts VPS, SPS and PPS ahead of keyframes so the decoder can recover after a dropped access unit. The protocol can also carry H.264. Geometry on each access unit keeps pixels and input aligned even when rotation updates and video are processed asynchronously.
 
-The USB backend can be replaced while keeping this interface. The separate private decode worker receives compressed access units from Rust and replies with decoded BGRA frames on its own pipes.
+The USB backend can be replaced while keeping this interface. The separate private decode worker receives compressed access units from Rust and replies with decoded BGRA frames on its own pipes. Its replies carry the oriented display size separately from the decoded pixel dimensions so changes in encoder resolution leave the viewport and touch mapping stable.

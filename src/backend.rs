@@ -17,6 +17,7 @@ pub struct Picture {
     pub image: Arc<RenderImage>,
     pub width: u32,
     pub height: u32,
+    pub display_size: (u32, u32),
     pub rotation: i16,
     pub codec: String,
     pub codec_profile: String,
@@ -228,6 +229,8 @@ enum DecodeReply {
     Picture {
         width: u32,
         height: u32,
+        display_width: u32,
+        display_height: u32,
         rotation: i16,
     },
     Decoded,
@@ -256,11 +259,15 @@ impl Decoder {
                 DecodeReply::Picture {
                     width,
                     height,
+                    display_width,
+                    display_height,
                     rotation,
                 } => {
                     ensure!(
                         (1..=1600).contains(&width)
                             && (1..=1600).contains(&height)
+                            && display_width > 0
+                            && display_height > 0
                             && raw.len() == width as usize * height as usize * 4,
                         "invalid decoded frame dimensions"
                     );
@@ -272,6 +279,7 @@ impl Decoder {
                         image,
                         width,
                         height,
+                        display_size: (display_width, display_height),
                         rotation,
                         codec: video.codec.clone(),
                         codec_profile: video.codec_profile.clone(),

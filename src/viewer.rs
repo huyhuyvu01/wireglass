@@ -538,14 +538,14 @@ impl Viewer {
             .overflow_hidden();
         if let Some(Picture {
             image,
-            width,
-            height,
+            display_size,
             rotation,
             ..
         }) = &self.picture
         {
             let image = image.clone();
-            let (width, height, rotation) = (*width, *height, *rotation);
+            let (width, height) = *display_size;
+            let rotation = *rotation;
             let screen = self.screen.clone();
             let show_edges = !self.demo;
             stage
