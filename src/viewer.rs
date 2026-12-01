@@ -4,8 +4,8 @@ use crate::{
     protocol::{Command, Device, Event, State, Touch},
 };
 use gpui::{
-    AnyElement, Bounds, Context, Corners, CursorStyle, FontWeight, MouseButton, Pixels, Point,
-    Subscription, Window, canvas, div, fill, point, prelude::*, px, rgb, size,
+    AnyElement, Bounds, Context, Corners, FontWeight, MouseButton, Pixels, Point, Subscription,
+    Window, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use std::{
     cell::Cell,
@@ -550,7 +550,6 @@ impl Viewer {
             let show_edges = !self.demo;
             stage
                 .id("screen")
-                .when(!self.demo, |stage| stage.cursor(CursorStyle::Crosshair))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
