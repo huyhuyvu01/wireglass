@@ -12,7 +12,7 @@ Every header is an object with integer `v: 1` and a string `type`. The header li
 
 | Type | Fields and behavior |
 | --- | --- |
-| `start` | `session` is a nonzero unsigned 32-bit number chosen by the parent. `device` is an ID from the current device list. Replaces any previous session. |
+| `start` | `session` is a nonzero unsigned 32-bit number chosen by the parent. `device` is an ID from the current device list. Optional boolean `dim_on_connect` defaults to false and requests minimum device brightness at each live USB connection in this session. Replaces any previous session. |
 | `stop` | `session` stops the selected session and its reconnect attempts. |
 | `touch` | `session`, `phase` (`down`, `move`, `up`, `cancel`), and integer `x` and `y` in 0…65535 in the unrotated frame's coordinate space. The app inverts the displayed rotation and maps only the fitted image rectangle. One contact is supported. |
 | `swipe` | `session`, plus `start` and `end` coordinate pairs `[x, y]` in the same space as `touch`. Performs a paced single-contact swipe and releases it. The viewer uses this for Back in apps that support the left-edge gesture. |
@@ -29,7 +29,7 @@ Every header is an object with integer `v: 1` and a string `type`. The header li
 | `state` | `session`, `state`, optional `message` and `codec_profile`. States are `connecting`, `trust_required`, `developer_mode_required`, `preparing_image`, `live`, `waiting_usb`, `stopped`. A new `connecting` resets the decoder even if the session ID stayed the same after reconnect. |
 | `rotation` | `session`, clockwise `degrees`, and native display `width` and `height`. An unknown dimension is zero. Emitted when geometry first becomes known or changes. |
 | `video` | `session`, `codec` (`hevc` or `h264`), `codec_profile`, `format` (`annex_b`), `keyframe`, `rtp_timestamp`, `received_us`, `rotation`, `display_width`, `display_height`. Payload contains one compressed access unit. |
-| `error` | Optional `session`, `stage` (`backend`, `protocol`, `setup`, `input`), machine-readable `code`, and actionable `message`. |
+| `error` | Optional `session`, `stage` (`backend`, `protocol`, `setup`, `input`, `session_option`), machine-readable `code`, and actionable `message`. A `session_option` error leaves the live mirror and input running. |
 
 `rtp_timestamp` is the source's unsigned wrapping 32-bit RTP timestamp. `received_us` is the backend's monotonic arrival clock in microseconds, with an arbitrary origin. Consumers should reset their timing baseline at each `connecting`. The prototype emits HEVC and puts VPS, SPS and PPS ahead of keyframes so the decoder can recover after a dropped access unit. The protocol can also carry H.264. Geometry on each access unit keeps pixels and input aligned even when rotation updates and video are processed asynchronously.
 

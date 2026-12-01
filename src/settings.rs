@@ -5,6 +5,7 @@ use std::{env, fs, io, path::PathBuf};
 #[serde(default)]
 pub struct Settings {
     pub wheel_zoom: bool,
+    pub dim_on_connect: bool,
 }
 
 impl Settings {

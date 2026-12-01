@@ -85,6 +85,7 @@ pub enum Command {
     Start {
         session: u32,
         device: String,
+        dim_on_connect: bool,
     },
     Stop {
         session: u32,

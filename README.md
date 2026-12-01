@@ -8,6 +8,8 @@ Start a short upward drag at or just below the bottom of the mirrored screen to 
 
 In **Settings**, enable **Mouse wheel zoom** to send two-finger gestures over the mirrored screen. Scroll up to zoom in and down to zoom out in games and apps that support pinch gestures. The setting starts off and saves across launches.
 
+Enable **Dim on connect** in **Settings** to lower the device screen to minimum brightness when a USB mirror goes live. It starts off, saves across launches, and applies to the next session you start and its automatic USB reconnects. Wireglass holds the device's Brightness Down key for four seconds without locking it. You can raise brightness again in the device's Control Center.
+
 Keep the device awake while playing. Locking it puts the physical screen to sleep and interrupts USB mirroring.
 
 ## Ubuntu
@@ -66,6 +68,7 @@ For each new host or device:
 - Connect, confirm the picture updates, and resize the viewer.
 - Tap a visible safe target and drag through a scrollable view. Rotate a landscape-capable app and repeat both actions.
 - Unplug for at least five seconds, reconnect the same device, and verify video and touch return without restarting Wireglass.
+- For **Dim on connect**, start with the device unlocked and its brightness slider above minimum. Enable the option, connect, and verify that the slider reaches minimum and that mirroring and touch still work. Raise the brightness and repeat with the option off to confirm that Wireglass leaves the slider alone.
 - Disconnect explicitly and verify that the device's screen-sharing indicator clears.
 
 ## Implementation and distribution

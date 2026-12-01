@@ -163,7 +163,9 @@ impl Viewer {
                     code,
                     message,
                 } if session.is_none() || session == Some(self.session) => {
-                    if stage == "input" || stage == "protocol" {
+                    if stage == "session_option" {
+                        self.input_error = Some(message);
+                    } else if stage == "input" || stage == "protocol" {
                         self.input_error = Some(message);
                         self.cancel_contact();
                     } else {
@@ -226,6 +228,7 @@ impl Viewer {
         self.send(Command::Start {
             session: self.session,
             device,
+            dim_on_connect: self.settings.dim_on_connect && !self.demo,
         });
         cx.notify();
     }
@@ -443,6 +446,15 @@ impl Viewer {
     fn toggle_wheel_zoom(&mut self, cx: &mut Context<Self>) {
         self.settings.wheel_zoom = !self.settings.wheel_zoom;
         self.pending_zoom = None;
+        self.save_settings(cx);
+    }
+
+    fn toggle_dim_on_connect(&mut self, cx: &mut Context<Self>) {
+        self.settings.dim_on_connect = !self.settings.dim_on_connect;
+        self.save_settings(cx);
+    }
+
+    fn save_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_error = self
             .settings
             .save()
@@ -502,7 +514,7 @@ impl Viewer {
         let mut devices = div()
             .id("device-list")
             .flex_1()
-            .min_h_0()
+            .min_h(px(if self.settings_open { 44. } else { 0. }))
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -573,7 +585,13 @@ impl Viewer {
             );
         }
         sidebar = sidebar.child(devices).when(self.settings_open, |sidebar| {
-            sidebar.child(self.settings_panel(cx))
+            sidebar.child(
+                div()
+                    .id("settings-scroll")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.settings_panel(cx)),
+            )
         });
         let can_start = self.has_selected() && !self.backend_failed;
         if self.state.is_some() {
@@ -608,11 +626,12 @@ impl Viewer {
     }
 
     fn settings_panel(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let enabled = self.settings.wheel_zoom;
+        let wheel_zoom = self.settings.wheel_zoom;
+        let dim_on_connect = self.settings.dim_on_connect;
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_1()
             .pt_3()
             .border_t_1()
             .border_color(rgb(LINE))
@@ -632,8 +651,8 @@ impl Viewer {
                     .child(
                         button(
                             "wheel-zoom",
-                            if enabled { "On" } else { "Off" },
-                            enabled,
+                            if wheel_zoom { "On" } else { "Off" },
+                            wheel_zoom,
                             true,
                         )
                         .on_click(cx.listener(|view, _, _, cx| view.toggle_wheel_zoom(cx))),
@@ -645,6 +664,34 @@ impl Viewer {
                     .text_color(rgb(MUTED))
                     .child("Scroll up to zoom in and down to zoom out."),
             )
+            .when(!self.demo, |panel| {
+                panel
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .child(div().text_sm().child("Dim on connect"))
+                            .child(
+                                button(
+                                    "dim-on-connect",
+                                    if dim_on_connect { "On" } else { "Off" },
+                                    dim_on_connect,
+                                    true,
+                                )
+                                .on_click(
+                                    cx.listener(|view, _, _, cx| view.toggle_dim_on_connect(cx)),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child("Sets brightness to minimum."),
+                    )
+            })
             .when(self.settings_error, |panel| {
                 panel.child(
                     div()

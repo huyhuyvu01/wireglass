@@ -33,12 +33,24 @@ DEVELOPER_MODE = (
     "On the device, open Settings → Privacy & Security → Developer Mode. "
     "Turn it on, restart, then confirm Turn On and enter the passcode. Retry when ready."
 )
+CONSUMER_PAGE = 0x0C
+# Apple Accessory Design Guidelines, table 14-3.
+BRIGHTNESS_DOWN = 0x70
+DIM_HOLD_SECONDS = 4
 
 
 class SetupError(Exception):
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
+
+
+async def press_consumer_button(service, usage, hold=0.05):
+    await service.send_button(CONSUMER_PAGE, usage, HID_BUTTON_STATE_DOWN)
+    try:
+        await asyncio.sleep(hold)
+    finally:
+        await service.send_button(CONSUMER_PAGE, usage, HID_BUTTON_STATE_UP)
 
 
 def touch_point(values):
@@ -130,7 +142,7 @@ class Mirror:
         self.service_id = None
         self.contact = None
 
-    async def video(self, send, session, metalive):
+    async def video(self, send, session, metalive, dim_on_connect=False):
         tasks = []
         try:
             async with asyncio.timeout(30):
@@ -164,6 +176,8 @@ class Mirror:
                     await self.ensure_hid()
                     await metalive(codec)
                     ready = True
+                    if dim_on_connect:
+                        tasks.append(asyncio.create_task(self.dim_display(send, session)))
                 size = size or (0, 0)
                 geometry = (rotation, *size)
                 if geometry != old_geometry:
@@ -265,11 +279,20 @@ class Mirror:
             raise SetupError("home_unavailable", "The device's developer image does not provide Home control.")
         async with asyncio.timeout(5), IndigoHIDService(self.rsd) as service:
             # Consumer Menu is the Home action exposed by CoreDevice's button service.
-            await service.send_button(0x0C, 0x40, HID_BUTTON_STATE_DOWN)
+            await press_consumer_button(service, 0x40)
+
+    async def dim_display(self, send, session):
+        service_available = IndigoHIDService.SERVICE_NAME in self.rsd.peer_info["Services"]
+        if service_available:
             try:
-                await asyncio.sleep(0.05)
-            finally:
-                await service.send_button(0x0C, 0x40, HID_BUTTON_STATE_UP)
+                async with asyncio.timeout(6), IndigoHIDService(self.rsd) as service:
+                    # iOS repeats a held brightness key and clamps at its minimum.
+                    await press_consumer_button(service, BRIGHTNESS_DOWN, DIM_HOLD_SECONDS)
+                return
+            except Exception:
+                log.debug("Could not send Brightness Down", exc_info=True)
+        await send("error", session=session, stage="session_option", code="dim_failed",
+                   message="Could not dim the device. Adjust brightness in its Control Center.")
 
     async def close(self):
         async def bounded(coro):
@@ -367,7 +390,7 @@ class UsbBackend:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    async def run_session(self, serial, session):
+    async def run_session(self, serial, session, dim_on_connect):
         async def state(value, message=None):
             await self.send("state", session=session, state=value, message=message)
 
@@ -386,7 +409,7 @@ class UsbBackend:
                     await wait_for_presence(True)
                 await state("connecting", "Opening the Apple USB tunnel.")
                 disconnected = asyncio.create_task(wait_for_presence(False))
-                current = asyncio.create_task(self.mirror_once(serial, state, live, session))
+                current = asyncio.create_task(self.mirror_once(serial, state, live, session, dim_on_connect))
                 try:
                     done, _ = await asyncio.wait(
                         (disconnected, current), return_when=asyncio.FIRST_COMPLETED
@@ -413,7 +436,7 @@ class UsbBackend:
                        if code == "media_in_use" else f"Could not mirror this device. {exc or type(exc).__name__}")
             await self.send("error", session=session, stage="setup", code=code, message=message)
 
-    async def mirror_once(self, serial, status, live, session):
+    async def mirror_once(self, serial, status, live, session, dim_on_connect):
         for attempt in range(2):
             tunnel = await open_usb_tunnel(serial, status)
             try:
@@ -426,7 +449,7 @@ class UsbBackend:
                     continue
                 self.mirror = Mirror(rsd)
                 try:
-                    await self.mirror.video(self.send, session, live)
+                    await self.mirror.video(self.send, session, live, dim_on_connect)
                 finally:
                     mirror, self.mirror = self.mirror, None
                     await mirror.close()
@@ -440,9 +463,12 @@ class UsbBackend:
             serial = header["device"]
             if not isinstance(serial, str) or serial not in self.connected:
                 raise SetupError("device_unavailable", "Select a connected USB device.")
+            dim_on_connect = header.get("dim_on_connect", False)
+            if type(dim_on_connect) is not bool:
+                raise ValueError("dim_on_connect must be a boolean")
             await self.stop()
             self.session_id = session
-            self.session = asyncio.create_task(self.run_session(serial, session))
+            self.session = asyncio.create_task(self.run_session(serial, session, dim_on_connect))
         elif session != self.session_id:
             return
         elif op == "stop":

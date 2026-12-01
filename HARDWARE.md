@@ -22,6 +22,12 @@ The pinned Python dependencies also resolved for Windows x64/Python 3.12.
 
 The built app is in `target/debug/wireglass`. Device identifiers and phone screenshots are excluded from this record.
 
+## Dim on connect
+
+On Ubuntu 24.04.5 LTS with the same iPhone 14 Plus and iOS 27.0.1 (24A446), Wireglass rendered live HEVC Main (`hev1.1.6.L150.B0`) with the option off and on. The display's `IOMFBBrightnessLevel` stayed at 43,249,832 with the option off. With the option on, it fell to 471,859, the panel reading at iOS's zero logical brightness. The preference persisted after restarting the app.
+
+The sidecar holds the Consumer HID Brightness Down key through pymobiledevice3's Indigo service. Automated checks cover releasing the key on cancellation, keeping video live during the request, and carrying the option across USB reconnects. The dimming change still needs Windows and iPad hardware verification. [Apple Accessory Design Guidelines, table 14-3](https://developer-rno.apple.com/accessories/Accessory-Design-Guidelines.pdf#page=94)
+
 ## Physical screen off during USB control
 
 Read-only checks on the same iPhone used pymobiledevice3 11.67.2 and the mounted developer image 27.2.52.0 (27B52). CoreDevice reported the built-in panel's backlight state and advertised mirrored video, virtual external video, audio, and screenshots. Accessibility Audit returned nine setting identifiers, with no brightness or Screen Curtain control.
