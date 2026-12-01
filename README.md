@@ -4,6 +4,8 @@ Wireglass is a desktop viewer for mirroring and controlling a trusted iPhone or 
 
 The [hardware run](HARDWARE.md) covers an iPhone on Ubuntu. Windows and iPad hardware verification are pending.
 
+Start a short upward drag at or just below the bottom of the mirrored screen to go Home. For Back, drag right from at or just outside the left edge. Small marks show where to start, and the viewer also has **Home** and **Back** buttons. Back uses the foreground app's left-edge gesture and needs an app or view that supports it.
+
 ## Ubuntu
 
 Install Rust with rustup, Python 3.12, the host USB service and the GPUI build dependencies. Run these from the `implement/` directory.

@@ -1,5 +1,6 @@
 use crate::{
     backend::{Backend, Picture},
+    input::{Edge, Screen},
     protocol::{Command, Device, Event, State, Touch},
 };
 use gpui::{
@@ -22,16 +23,19 @@ const MUTED: u32 = 0x9bb0ae;
 const ACCENT: u32 = 0xbff28c;
 const AMBER: u32 = 0xf0c77d;
 
-struct Contact {
-    x: u16,
-    y: u16,
-    sent: Instant,
+#[derive(Clone, Copy)]
+enum Contact {
+    Direct { point: (u16, u16), sent: Instant },
+    Edge(EdgePress),
 }
 
 #[derive(Clone, Copy)]
-struct Screen {
-    bounds: Bounds<Pixels>,
-    rotation: i16,
+struct EdgePress {
+    edge: Edge,
+    start: Point<Pixels>,
+    started: Instant,
+    tap: Option<(u16, u16)>,
+    moved: bool,
 }
 
 pub struct Viewer {
@@ -233,7 +237,7 @@ impl Viewer {
         }
     }
 
-    fn send_touch(&self, phase: Touch, x: u16, y: u16) {
+    fn send_touch(&self, phase: Touch, (x, y): (u16, u16)) {
         self.send(Command::Touch {
             session: self.session,
             phase,
@@ -243,40 +247,130 @@ impl Viewer {
     }
 
     fn cancel_contact(&mut self) {
-        if let Some(contact) = self.contact.take() {
-            self.send_touch(Touch::Cancel, contact.x, contact.y);
+        if let Some(Contact::Direct { point, .. }) = self.contact.take() {
+            self.send_touch(Touch::Cancel, point);
         }
     }
 
-    fn touch(&mut self, phase: Touch, position: Point<Pixels>) {
+    fn direct_contact(&mut self, phase: Touch, point: (u16, u16)) {
+        self.send_touch(phase, point);
+        self.contact = Some(Contact::Direct {
+            point,
+            sent: Instant::now(),
+        });
+    }
+
+    fn begin_touch(&mut self, position: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         if self.demo || self.state != Some(State::Live) {
             return;
         }
-        let Some(Screen { bounds, rotation }) = self.screen.get() else {
+        let Some(screen) = self.screen.get() else {
             return;
         };
-        if matches!(phase, Touch::Down) {
-            if !bounds.contains(&position) {
-                return;
+        self.cancel_contact();
+        let inside = screen.bounds.contains(&position);
+        if let Some(edge) = screen.edge(position) {
+            let started = Instant::now();
+            self.contact = Some(Contact::Edge(EdgePress {
+                edge,
+                start: position,
+                started,
+                tap: inside.then(|| screen.hid(position)),
+                moved: false,
+            }));
+            // A stationary press inside the image can still become an iOS long press.
+            if inside {
+                let timer = cx.background_executor().timer(Duration::from_millis(280));
+                cx.spawn_in(window, async move |view, cx| {
+                    timer.await;
+                    let _ = view.update_in(cx, |view, _, _| {
+                        if let Some(Contact::Edge(press)) = view.contact
+                            && press.started == started
+                            && !press.moved
+                            && let Some(point) = press.tap
+                        {
+                            view.direct_contact(Touch::Down, point);
+                        }
+                    });
+                })
+                .detach();
             }
+        } else if inside {
+            self.direct_contact(Touch::Down, screen.hid(position));
+        }
+    }
+
+    fn move_touch(&mut self, position: Point<Pixels>) {
+        let Some(screen) = self.screen.get() else {
+            return;
+        };
+        match self.contact {
+            Some(Contact::Direct { sent, .. }) if sent.elapsed() >= Duration::from_millis(10) => {
+                self.direct_contact(Touch::Move, screen.hid(position));
+            }
+            Some(Contact::Edge(mut press)) => {
+                let (forward, sideways) = press.edge.travel(press.start, position);
+                if forward.abs().max(sideways) >= 12. && forward <= sideways * 0.75 {
+                    self.contact = None;
+                    if let Some(point) = press.tap {
+                        self.direct_contact(Touch::Down, point);
+                        self.direct_contact(Touch::Move, screen.hid(position));
+                    }
+                } else if !press.moved && forward.abs().max(sideways) >= 6. {
+                    press.moved = true;
+                    self.contact = Some(Contact::Edge(press));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn end_touch(&mut self, position: Point<Pixels>, outside_stage: bool) {
+        let Some(screen) = self.screen.get() else {
             self.cancel_contact();
-        } else if !self.contact.as_ref().is_some_and(|contact| {
-            !matches!(phase, Touch::Move) || contact.sent.elapsed() >= Duration::from_millis(10)
-        }) {
+            return;
+        };
+        match self.contact.take() {
+            Some(Contact::Direct { point, .. }) if outside_stage => {
+                self.send_touch(Touch::Cancel, point);
+            }
+            Some(Contact::Direct { .. }) => self.send_touch(Touch::Up, screen.hid(position)),
+            Some(Contact::Edge(press)) => {
+                let (forward, sideways) = press.edge.travel(press.start, position);
+                if press.edge.reached(screen, forward, sideways) {
+                    self.navigate(press.edge, Some(press.start));
+                } else if let Some(point) = press.tap
+                    && !outside_stage
+                    && (!press.moved || forward.abs().max(sideways) >= 6.)
+                {
+                    self.send_touch(Touch::Down, point);
+                    self.send_touch(Touch::Up, screen.hid(position));
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn navigate(&mut self, edge: Edge, start: Option<Point<Pixels>>) {
+        if self.demo || self.state != Some(State::Live) {
             return;
         }
-        let x = f32::from(position.x - bounds.origin.x) / f32::from(bounds.size.width);
-        let y = f32::from(position.y - bounds.origin.y) / f32::from(bounds.size.height);
-        let (x, y) = hid_point(x, y, rotation);
-        self.send_touch(phase, x, y);
-        self.contact = match phase {
-            Touch::Down | Touch::Move => Some(Contact {
-                x,
-                y,
-                sent: Instant::now(),
-            }),
-            Touch::Up | Touch::Cancel => None,
+        let Some(screen) = self.screen.get() else {
+            return;
         };
+        self.cancel_contact();
+        let session = self.session;
+        self.send(match edge {
+            Edge::Bottom => Command::Home { session },
+            Edge::Left => {
+                let (start, end) = screen.back_swipe(start);
+                Command::Swipe {
+                    session,
+                    start,
+                    end,
+                }
+            }
+        });
     }
 
     fn rotate(&mut self, direction: &'static str) {
@@ -453,27 +547,30 @@ impl Viewer {
             let image = image.clone();
             let (width, height, rotation) = (*width, *height, *rotation);
             let screen = self.screen.clone();
+            let show_edges = !self.demo;
             stage
                 .id("screen")
                 .when(!self.demo, |stage| stage.cursor(CursorStyle::Crosshair))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|view, event: &gpui::MouseDownEvent, _, _| {
-                        view.touch(Touch::Down, event.position);
+                    cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+                        view.begin_touch(event.position, window, cx);
                     }),
                 )
                 .on_mouse_move(cx.listener(|view, event: &gpui::MouseMoveEvent, _, _| {
-                    view.touch(Touch::Move, event.position);
+                    view.move_touch(event.position);
                 }))
                 .on_mouse_up(
                     MouseButton::Left,
                     cx.listener(|view, event: &gpui::MouseUpEvent, _, _| {
-                        view.touch(Touch::Up, event.position);
+                        view.end_touch(event.position, false);
                     }),
                 )
                 .on_mouse_up_out(
                     MouseButton::Left,
-                    cx.listener(|view, _, _, _| view.cancel_contact()),
+                    cx.listener(|view, event: &gpui::MouseUpEvent, _, _| {
+                        view.end_touch(event.position, true);
+                    }),
                 )
                 .child(
                     canvas(
@@ -500,6 +597,9 @@ impl Viewer {
                         move |_, fitted, window, _| {
                             window.paint_quad(fill(fitted, rgb(0x080e10)));
                             let _ = window.paint_image(fitted, Corners::default(), image, 0, false);
+                            if show_edges {
+                                paint_edge_guides(window, fitted);
+                            }
                         },
                     )
                     .size_full(),
@@ -586,6 +686,21 @@ fn button(
                 .hover(move |button| button.bg(rgb(if primary { 0xd4ffac } else { 0x30494b })))
         })
         .child(label)
+}
+
+fn paint_edge_guides(window: &mut Window, display: Bounds<Pixels>) {
+    let center = display.center();
+    let bottom = Bounds::centered_at(
+        point(center.x, display.bottom() + px(8.)),
+        size(px(44.).min(display.size.width / 2.), px(3.)),
+    );
+    let left = Bounds::centered_at(
+        point(display.origin.x - px(8.), center.y),
+        size(px(3.), px(44.).min(display.size.height / 2.)),
+    );
+    for guide in [bottom, left] {
+        window.paint_quad(fill(guide, rgb(MUTED)));
+    }
 }
 
 impl Render for Viewer {
@@ -712,7 +827,7 @@ impl Render for Viewer {
                             }))
                             .child(
                                 div()
-                                    .h(px(38.))
+                                    .h(px(if self.demo { 38. } else { 48. }))
                                     .flex_none()
                                     .px(px(18.))
                                     .flex()
@@ -731,6 +846,26 @@ impl Render for Viewer {
                                             )
                                             .child(div().text_color(rgb(MUTED)).child(status)),
                                     )
+                                    .when(!self.demo, |footer| {
+                                        footer.child(
+                                            div()
+                                                .flex()
+                                                .gap_2()
+                                                .items_center()
+                                                .child(
+                                                    button("back", "Back", false, rotating)
+                                                        .on_click(cx.listener(|view, _, _, _| {
+                                                            view.navigate(Edge::Left, None)
+                                                        })),
+                                                )
+                                                .child(
+                                                    button("home", "Home", false, rotating)
+                                                        .on_click(cx.listener(|view, _, _, _| {
+                                                            view.navigate(Edge::Bottom, None)
+                                                        })),
+                                                ),
+                                        )
+                                    })
                                     .children(
                                         video
                                             .map(|video| div().text_color(rgb(MUTED)).child(video)),
@@ -738,31 +873,5 @@ impl Render for Viewer {
                             ),
                     ),
             )
-    }
-}
-
-fn hid_point(x: f32, y: f32, rotation: i16) -> (u16, u16) {
-    let (x, y) = match rotation.rem_euclid(360) {
-        90 => (y, 1. - x),
-        180 => (1. - x, 1. - y),
-        270 => (1. - y, x),
-        _ => (x, y),
-    };
-    let convert = |value: f32| (value.clamp(0., 1.) * f32::from(u16::MAX)).round() as u16;
-    (convert(x), convert(y))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::hid_point;
-
-    #[test]
-    fn inverse_rotation_maps_corners_to_native_touch_space() {
-        assert_eq!(hid_point(0., 0., 0), (0, 0));
-        assert_eq!(hid_point(0., 0., 90), (0, 65535));
-        assert_eq!(hid_point(0., 0., 180), (65535, 65535));
-        assert_eq!(hid_point(0., 0., -90), (65535, 0));
-        assert_eq!(hid_point(1.12, -0.12, 90), (0, 0));
-        assert_eq!(hid_point(0.25, 0.75, 90), (49151, 49151));
     }
 }

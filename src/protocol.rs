@@ -93,6 +93,14 @@ pub enum Command {
         x: u16,
         y: u16,
     },
+    Swipe {
+        session: u32,
+        start: (u16, u16),
+        end: (u16, u16),
+    },
+    Home {
+        session: u32,
+    },
     Rotate {
         session: u32,
         direction: &'static str,

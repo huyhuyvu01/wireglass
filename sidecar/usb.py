@@ -14,6 +14,7 @@ from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.remote.core_device.device_info import DeviceInfoService
 from pymobiledevice3.remote.core_device.display_service import DisplayService, is_media_in_use_error
 from pymobiledevice3.remote.core_device.hid_service import (
+    HID_BUTTON_STATE_DOWN, HID_BUTTON_STATE_UP, IndigoHIDService,
     TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE, UniversalHIDServiceService,
 )
 from pymobiledevice3.remote.core_device.orientation_service import OrientationService
@@ -38,6 +39,13 @@ class SetupError(Exception):
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
+
+
+def touch_point(values):
+    if (not isinstance(values, (list, tuple)) or len(values) != 2
+            or not all(type(value) is int and 0 <= value <= 65535 for value in values)):
+        raise ValueError("touch coordinates must be a pair of unsigned 16-bit integers")
+    return tuple(values)
 
 
 async def usb_devices():
@@ -204,6 +212,36 @@ class Mirror:
                 x, y, service_id=self.service_id,
             )
         self.contact = None if release else (x, y, started)
+
+    async def swipe(self, start, end):
+        x1, y1 = start
+        x2, y2 = end
+        steps = 12
+        await self.touch("down", x1, y1)
+        try:
+            for step in range(1, steps + 1):
+                await asyncio.sleep(1 / 60)
+                fraction = step / steps
+                await self.touch("move", round(x1 + fraction * (x2 - x1)),
+                                 round(y1 + fraction * (y2 - y1)))
+            await self.touch("up", x2, y2)
+        finally:
+            if self.contact is not None:
+                with contextlib.suppress(Exception):
+                    await self.touch("cancel", *self.contact[:2])
+
+    async def home(self):
+        if self.service_id is None:
+            raise SetupError("not_ready", "Wait for the live screen before going Home.")
+        if IndigoHIDService.SERVICE_NAME not in self.rsd.peer_info["Services"]:
+            raise SetupError("home_unavailable", "The device's developer image does not provide Home control.")
+        async with asyncio.timeout(5), IndigoHIDService(self.rsd) as service:
+            # Consumer Menu is the Home action exposed by CoreDevice's button service.
+            await service.send_button(0x0C, 0x40, HID_BUTTON_STATE_DOWN)
+            try:
+                await asyncio.sleep(0.05)
+            finally:
+                await service.send_button(0x0C, 0x40, HID_BUTTON_STATE_UP)
 
     async def close(self):
         async def bounded(coro):
@@ -385,10 +423,11 @@ class UsbBackend:
         elif self.mirror is None:
             raise SetupError("not_ready", "Wait for the live screen before sending input.")
         elif op == "touch":
-            phase, x, y = header["phase"], header["x"], header["y"]
-            if not all(type(n) is int and 0 <= n <= 65535 for n in (x, y)):
-                raise ValueError("touch coordinates must be unsigned 16-bit integers")
-            await self.mirror.touch(phase, x, y)
+            await self.mirror.touch(header["phase"], *touch_point((header["x"], header["y"])))
+        elif op == "swipe":
+            await self.mirror.swipe(touch_point(header["start"]), touch_point(header["end"]))
+        elif op == "home":
+            await self.mirror.home()
         elif op == "rotate":
             if header["direction"] not in ("left", "right"):
                 raise ValueError("invalid rotation direction")
