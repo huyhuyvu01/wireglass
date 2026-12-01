@@ -1,11 +1,12 @@
 use crate::{
     backend::{Backend, Picture},
-    input::{Edge, Screen},
+    input::{Edge, Screen, wheel_steps},
     protocol::{Command, Device, Event, State, Touch},
+    settings::Settings,
 };
 use gpui::{
-    AnyElement, Bounds, Context, Corners, FontWeight, MouseButton, Pixels, Point, Subscription,
-    Window, canvas, div, fill, point, prelude::*, px, rgb, size,
+    AnyElement, Bounds, Context, Corners, FontWeight, MouseButton, Pixels, Point, ScrollWheelEvent,
+    Subscription, Window, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use std::{
     cell::Cell,
@@ -52,6 +53,11 @@ pub struct Viewer {
     geometry: Option<(i16, u32, u32)>,
     screen: Rc<Cell<Option<Screen>>>,
     contact: Option<Contact>,
+    settings: Settings,
+    settings_open: bool,
+    settings_error: bool,
+    pending_zoom: Option<(Point<Pixels>, f32)>,
+    zoom_scheduled: bool,
     _activation: Subscription,
 }
 
@@ -94,6 +100,11 @@ impl Viewer {
             geometry: None,
             screen: Rc::new(Cell::new(None)),
             contact: None,
+            settings: Settings::load(),
+            settings_open: false,
+            settings_error: false,
+            pending_zoom: None,
+            zoom_scheduled: false,
             _activation: activation,
         }
     }
@@ -247,6 +258,7 @@ impl Viewer {
     }
 
     fn cancel_contact(&mut self) {
+        self.pending_zoom = None;
         if let Some(Contact::Direct { point, .. }) = self.contact.take() {
             self.send_touch(Touch::Cancel, point);
         }
@@ -373,6 +385,74 @@ impl Viewer {
         });
     }
 
+    fn queue_zoom(&mut self, event: &ScrollWheelEvent, window: &Window, cx: &mut Context<Self>) {
+        if !self.settings.wheel_zoom
+            || self.demo
+            || self.state != Some(State::Live)
+            || self.contact.is_some()
+            || !self
+                .screen
+                .get()
+                .is_some_and(|screen| screen.bounds.contains(&event.position))
+        {
+            return;
+        }
+        let steps = wheel_steps(event.delta);
+        if steps == 0. || !steps.is_finite() {
+            return;
+        }
+        cx.stop_propagation();
+        let queued = self.pending_zoom.map_or(0., |(_, steps)| steps);
+        self.pending_zoom = Some((event.position, (queued + steps).clamp(-4., 4.)));
+        if self.zoom_scheduled {
+            return;
+        }
+        self.zoom_scheduled = true;
+        let executor = cx.background_executor().clone();
+        cx.spawn_in(window, async move |view, cx| {
+            let mut delay = Duration::from_millis(16);
+            loop {
+                executor.timer(delay).await;
+                if view.update_in(cx, |view, _, _| view.flush_zoom()).ok() != Some(true) {
+                    break;
+                }
+                // Batch a spinning wheel while the device finishes the previous pinch.
+                delay = Duration::from_millis(120);
+            }
+        })
+        .detach();
+    }
+
+    fn flush_zoom(&mut self) -> bool {
+        let Some((position, steps)) = self.pending_zoom.take() else {
+            self.zoom_scheduled = false;
+            return false;
+        };
+        if let Some(screen) = self.screen.get()
+            && screen.bounds.contains(&position)
+            && steps.abs() >= 0.05
+        {
+            self.send(Command::Pinch {
+                session: self.session,
+                fingers: screen.pinch(position, steps),
+            });
+        }
+        true
+    }
+
+    fn toggle_wheel_zoom(&mut self, cx: &mut Context<Self>) {
+        self.settings.wheel_zoom = !self.settings.wheel_zoom;
+        self.pending_zoom = None;
+        self.settings_error = self
+            .settings
+            .save()
+            .map_err(|error| {
+                eprintln!("Could not save Wireglass settings: {error}");
+            })
+            .is_err();
+        cx.notify();
+    }
+
     fn rotate(&mut self, direction: &'static str) {
         if self.state == Some(State::Live) && self.picture.is_some() {
             self.cancel_contact();
@@ -492,7 +572,9 @@ impl Viewer {
                     })),
             );
         }
-        sidebar = sidebar.child(devices);
+        sidebar = sidebar.child(devices).when(self.settings_open, |sidebar| {
+            sidebar.child(self.settings_panel(cx))
+        });
         let can_start = self.has_selected() && !self.backend_failed;
         if self.state.is_some() {
             sidebar.child(
@@ -525,6 +607,54 @@ impl Viewer {
         }
     }
 
+    fn settings_panel(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let enabled = self.settings.wheel_zoom;
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_3()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Settings"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(div().text_sm().child("Mouse wheel zoom"))
+                    .child(
+                        button(
+                            "wheel-zoom",
+                            if enabled { "On" } else { "Off" },
+                            enabled,
+                            true,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.toggle_wheel_zoom(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child("Scroll up to zoom in and down to zoom out."),
+            )
+            .when(self.settings_error, |panel| {
+                panel.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(AMBER))
+                        .child("Could not save settings. This change applies for this run."),
+                )
+            })
+    }
+
     fn stage(&self, cx: &mut Context<Self>) -> AnyElement {
         let stage = div()
             .relative()
@@ -550,6 +680,9 @@ impl Viewer {
             let show_edges = !self.demo;
             stage
                 .id("screen")
+                .on_scroll_wheel(cx.listener(|view, event, window, cx| {
+                    view.queue_zoom(event, window, cx);
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
@@ -754,7 +887,26 @@ impl Render for Viewer {
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Wireglass"),
-                    ),
+                    )
+                    .when(!self.demo, |header| {
+                        header.child(
+                            button(
+                                "settings",
+                                if self.settings_open {
+                                    "Done"
+                                } else {
+                                    "Settings"
+                                },
+                                false,
+                                true,
+                            )
+                            .ml_auto()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.settings_open = !view.settings_open;
+                                cx.notify();
+                            })),
+                        )
+                    }),
             )
             .child(
                 div()

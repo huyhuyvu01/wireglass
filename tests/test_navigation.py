@@ -56,3 +56,33 @@ class NavigationTest(unittest.IsolatedAsyncioTestCase):
                 call(0x0C, 0x40, usb.HID_BUTTON_STATE_UP),
             ])
         self.mirror.hid.send_touchscreen.assert_not_awaited()
+
+    async def test_pinch_moves_two_fingers_and_releases_both(self):
+        hid = self.mirror.hid
+        hid.multi_drag.side_effect = usb.UniversalHIDServiceService.multi_drag.__get__(hid)
+        await self.backend.command({
+            "type": "pinch", "session": 1,
+            "fingers": [[[26000, 32000], [22000, 32000]], [[39000, 32000], [43000, 32000]]],
+        })
+        reports = [report.args[0] for report in hid.send_multitouch.await_args_list]
+        self.assertEqual(len(reports), 8)
+        self.assertEqual(reports[0], [usb.TouchscreenContact(0, 26000, 32000),
+                                      usb.TouchscreenContact(1, 39000, 32000)])
+        self.assertEqual(reports[-1], [usb.TouchscreenContact(0, 22000, 32000, False),
+                                       usb.TouchscreenContact(1, 43000, 32000, False)])
+        gaps = [right.x - left.x for left, right in reports[:-1]]
+        self.assertEqual(gaps, sorted(gaps))
+        self.assertTrue(all(left.touching and right.touching for left, right in reports[:-1]))
+
+    async def test_interrupted_pinch_attempts_to_release_both_fingers(self):
+        hid = self.mirror.hid
+        hid.multi_drag.side_effect = ConnectionError("gesture interrupted")
+        with self.assertRaises(ConnectionError):
+            await self.backend.command({
+                "type": "pinch", "session": 1,
+                "fingers": [[[26000, 32000], [22000, 32000]], [[39000, 32000], [43000, 32000]]],
+            })
+        hid.send_multitouch.assert_awaited_once_with([
+            usb.TouchscreenContact(0, 22000, 32000, False),
+            usb.TouchscreenContact(1, 43000, 32000, False),
+        ], service_id=257)

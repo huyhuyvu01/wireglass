@@ -15,7 +15,7 @@ from pymobiledevice3.remote.core_device.device_info import DeviceInfoService
 from pymobiledevice3.remote.core_device.display_service import DisplayService, is_media_in_use_error
 from pymobiledevice3.remote.core_device.hid_service import (
     HID_BUTTON_STATE_DOWN, HID_BUTTON_STATE_UP, IndigoHIDService,
-    TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE, UniversalHIDServiceService,
+    TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE, TouchscreenContact, UniversalHIDServiceService,
 )
 from pymobiledevice3.remote.core_device.orientation_service import OrientationService
 from pymobiledevice3.remote.core_device.screen_stream import ScreenStreamServer, _SubState
@@ -46,6 +46,18 @@ def touch_point(values):
             or not all(type(value) is int and 0 <= value <= 65535 for value in values)):
         raise ValueError("touch coordinates must be a pair of unsigned 16-bit integers")
     return tuple(values)
+
+
+def pinch_paths(fingers):
+    if not isinstance(fingers, list) or len(fingers) != 2:
+        raise ValueError("a pinch needs two finger paths")
+    paths = []
+    for path in fingers:
+        if not isinstance(path, list) or len(path) != 2:
+            raise ValueError("each finger path needs a start and end point")
+        start, end = map(touch_point, path)
+        paths.append((*start, *end))
+    return paths
 
 
 async def usb_devices():
@@ -229,6 +241,22 @@ class Mirror:
             if self.contact is not None:
                 with contextlib.suppress(Exception):
                     await self.touch("cancel", *self.contact[:2])
+
+    async def pinch(self, paths):
+        if self.contact is not None:
+            return
+        await self.ensure_hid()
+        hid, service_id = self.hid, self.service_id
+        try:
+            async with asyncio.timeout(0.5):
+                await hid.multi_drag(paths, steps=6, duration=0.09, service_id=service_id)
+        except BaseException:
+            # The upstream gesture releases both fingers when it completes.
+            # Release them here if a timeout or disconnect interrupted it.
+            lifts = [TouchscreenContact(i, x, y, False) for i, (_, _, x, y) in enumerate(paths)]
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(hid.send_multitouch(lifts, service_id=service_id), timeout=0.2)
+            raise
 
     async def home(self):
         if self.service_id is None:
@@ -426,6 +454,8 @@ class UsbBackend:
             await self.mirror.touch(header["phase"], *touch_point((header["x"], header["y"])))
         elif op == "swipe":
             await self.mirror.swipe(touch_point(header["start"]), touch_point(header["end"]))
+        elif op == "pinch":
+            await self.mirror.pinch(pinch_paths(header["fingers"]))
         elif op == "home":
             await self.mirror.home()
         elif op == "rotate":

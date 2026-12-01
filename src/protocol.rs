@@ -77,6 +77,8 @@ pub enum Touch {
     Cancel,
 }
 
+pub type TouchPath = [(u16, u16); 2];
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
@@ -97,6 +99,10 @@ pub enum Command {
         session: u32,
         start: (u16, u16),
         end: (u16, u16),
+    },
+    Pinch {
+        session: u32,
+        fingers: [TouchPath; 2],
     },
     Home {
         session: u32,

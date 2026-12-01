@@ -16,6 +16,7 @@ Every header is an object with integer `v: 1` and a string `type`. The header li
 | `stop` | `session` stops the selected session and its reconnect attempts. |
 | `touch` | `session`, `phase` (`down`, `move`, `up`, `cancel`), and integer `x` and `y` in 0…65535 in the unrotated frame's coordinate space. The app inverts the displayed rotation and maps only the fitted image rectangle. One contact is supported. |
 | `swipe` | `session`, plus `start` and `end` coordinate pairs `[x, y]` in the same space as `touch`. Performs a paced single-contact swipe and releases it. The viewer uses this for Back in apps that support the left-edge gesture. |
+| `pinch` | `session` and `fingers` containing two paths, each `[[start_x, start_y], [end_x, end_y]]` in the same space as `touch`. Moves the two contacts together and releases both. |
 | `home` | `session`. Requests the system Home action through the device's button service. |
 | `rotate` | `session`, `direction` (`left` or `right`). Requests a device rotation. Observe the resulting display updates to determine what was applied. |
 

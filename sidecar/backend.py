@@ -28,14 +28,14 @@ async def run(source, target, demo):
             try:
                 if payload or type(session) is not int or not 0 < session <= 0xFFFFFFFF:
                     raise ValueError("expected a positive session ID and an empty command payload")
-                if op not in ("start", "stop", "touch", "rotate", "swipe", "home"):
+                if op not in ("start", "stop", "touch", "rotate", "swipe", "pinch", "home"):
                     raise ValueError("unknown command")
                 await backend.command(header)
             except (KeyError, TypeError, ValueError) as exc:
                 await send("error", session=session, stage="protocol", code="bad_command", message=str(exc))
             except Exception as exc:
                 await send("error", session=session,
-                           stage="input" if op in ("touch", "rotate", "swipe", "home") else "setup",
+                           stage="input" if op in ("touch", "rotate", "swipe", "pinch", "home") else "setup",
                            code=getattr(exc, "code", "device_request_failed"),
                            message=str(exc) or type(exc).__name__)
 

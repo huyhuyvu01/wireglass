@@ -6,6 +6,10 @@ The [hardware run](HARDWARE.md) covers an iPhone on Ubuntu. Windows and iPad har
 
 Start a short upward drag at or just below the bottom of the mirrored screen to go Home. For Back, drag right from at or just outside the left edge. Small marks show where to start, and the viewer also has **Home** and **Back** buttons. Back uses the foreground app's left-edge gesture and needs an app or view that supports it.
 
+In **Settings**, enable **Mouse wheel zoom** to send two-finger gestures over the mirrored screen. Scroll up to zoom in and down to zoom out in games and apps that support pinch gestures. The setting starts off and saves across launches.
+
+Keep the device awake while playing. Locking it puts the physical screen to sleep and interrupts USB mirroring.
+
 ## Ubuntu
 
 Install Rust with rustup, Python 3.12, the host USB service and the GPUI build dependencies. Run these from the `implement/` directory.

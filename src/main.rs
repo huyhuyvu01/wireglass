@@ -1,6 +1,7 @@
 mod backend;
 mod input;
 mod protocol;
+mod settings;
 mod viewer;
 
 use anyhow::{Result, bail};

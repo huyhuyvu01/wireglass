@@ -1,4 +1,5 @@
-use gpui::{Bounds, Pixels, Point};
+use crate::protocol::TouchPath;
+use gpui::{Bounds, Pixels, Point, ScrollDelta};
 
 #[derive(Clone, Copy)]
 pub struct Screen {
@@ -47,9 +48,38 @@ impl Screen {
         )
     }
 
+    pub fn pinch(self, position: Point<Pixels>, steps: f32) -> [TouchPath; 2] {
+        let (x, y) = self.offset(position);
+        let width = f32::from(self.bounds.size.width);
+        let height = f32::from(self.bounds.size.height);
+        let inner = 0.10 * height.min(width) / width;
+        let outer = inner * 1.30_f32.powf(steps.abs().clamp(0.25, 4.));
+        let margin = outer + 0.02;
+        let x = (x / width).clamp(margin, 1. - margin);
+        let y = (y / height).clamp(0.02, 0.98);
+        let (start, end) = if steps > 0. {
+            (inner, outer)
+        } else {
+            (outer, inner)
+        };
+        [-1., 1.].map(|side| {
+            [
+                hid_point(x + side * start, y, self.rotation),
+                hid_point(x + side * end, y, self.rotation),
+            ]
+        })
+    }
+
     fn offset(self, position: Point<Pixels>) -> (f32, f32) {
         let offset = position - self.bounds.origin;
         (f32::from(offset.x), f32::from(offset.y))
+    }
+}
+
+pub fn wheel_steps(delta: ScrollDelta) -> f32 {
+    match delta {
+        ScrollDelta::Lines(lines) => lines.y / 3.,
+        ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 60.,
     }
 }
 
@@ -140,6 +170,38 @@ mod tests {
             (-90, ((32768, 393), (32768, 32768))),
         ] {
             assert_eq!(screen(550., 250., rotation).back_swipe(None), expected);
+        }
+    }
+
+    #[test]
+    fn wheel_direction_maps_to_a_two_finger_spread_or_pinch() {
+        assert_eq!(wheel_steps(ScrollDelta::Lines(point(0., 3.))), 1.);
+        assert_eq!(
+            wheel_steps(ScrollDelta::Pixels(point(px(0.), px(-60.)))),
+            -1.
+        );
+        assert_eq!(wheel_steps(ScrollDelta::Lines(point(3., 0.))), 0.);
+        let screen = screen(550., 250., 90);
+        let anchor = screen.bounds.center();
+        let [left, right] = screen.pinch(anchor, 1.);
+        assert_eq!(left[0].0, right[0].0);
+        let start_gap = left[0].1 - right[0].1;
+        let end_gap = left[1].1 - right[1].1;
+        assert!(end_gap > start_gap);
+        assert_eq!(
+            screen.pinch(anchor, -1.),
+            [[left[1], left[0]], [right[1], right[0]]]
+        );
+    }
+
+    #[test]
+    fn a_pinch_near_an_edge_keeps_both_fingers_inset() {
+        let screen = screen(250., 550., 0);
+        for [start, end] in screen.pinch(screen.bounds.origin, 4.) {
+            for (x, y) in [start, end] {
+                assert!(x > 0 && x < u16::MAX);
+                assert!(y > 0 && y < u16::MAX);
+            }
         }
     }
 }
