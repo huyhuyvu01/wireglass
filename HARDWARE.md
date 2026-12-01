@@ -21,3 +21,11 @@ Run on December 1, 2026. The device was already trusted and Developer Mode was e
 The pinned Python dependencies also resolved for Windows x64/Python 3.12.
 
 The built app is in `target/debug/wireglass`. Device identifiers and phone screenshots are excluded from this record.
+
+## Physical screen off during USB control
+
+Read-only checks on the same iPhone used pymobiledevice3 11.67.2 and the mounted developer image 27.2.52.0 (27B52). CoreDevice reported the built-in panel's backlight state and advertised mirrored video, virtual external video, audio, and screenshots. Accessibility Audit returned nine setting identifiers, with no brightness or Screen Curtain control.
+
+A static inspection of the 27B52 display daemon identified handlers for media support, start, stop, and status. The daemon references a private backlight entitlement and a local `disableDisplayWakeOnStart` preference. The latter skips a display wake when starting a stream. The investigation did not find a USB request to blank an active built-in panel while preserving normal touch control. REA image identity record `ev_da301a8c72127736b4413ff634d6b7d4dbaed08bd084a47328be34b165f70407` covers the DMG root. The handler observations come from a symbol and string inventory of the extracted ARM64e binaries.
+
+Apple's iOS Screen Curtain requires VoiceOver, which changes how touch input works. Apple's locked-device iPhone Mirroring uses a separate wireless Continuity connection to a Mac. [Screen Curtain](https://support.apple.com/en-asia/111797) · [iPhone Mirroring requirements](https://support.apple.com/en-us/120421)
