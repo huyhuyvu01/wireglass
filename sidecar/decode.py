@@ -10,15 +10,13 @@ from PIL import Image
 from wire import read_message, write_message
 
 MAX_EDGE = 1600
-MAX_EDGE_PADDING = 24
 
 
 def unpadded_extent(luma, extent, stride, cross_extent, cross_stride):
-    # Look for a thin, near-black strip at the end of a macroblock-aligned axis.
+    # A notification can change the encoded dimensions and leave more than one
+    # block of padding. Limit the scan relative to the current frame size.
     # Require a bright boundary so a dark frame or a wide black border stays intact.
-    if extent % 16:
-        return extent
-    limit = min(MAX_EDGE_PADDING, extent // 32)
+    limit = extent // 32
     margin = cross_extent // 8
     start = margin * cross_stride
     stop = (cross_extent - margin) * cross_stride

@@ -118,11 +118,13 @@ class ProtocolTest(unittest.TestCase):
         decoder = Peer("decode.py")
         self.addCleanup(decoder.close)
         full = hevc_keyframe(1280, 2784)
-        notification = hevc_keyframe(1280, 2768, banner=True)
+        notification = hevc_keyframe(1280, 2768, banner=True, padding=(0, 40))
+        # The decoder may also report a height that isn't macroblock aligned.
+        unaligned = hevc_keyframe(1280, 2764, banner=True, padding=(0, 40))
 
         pictures = []
         for sequence, (packet, rotation) in enumerate([
-            (full, -90), (notification, -90), (full, -90), (full, 0),
+            (full, -90), (notification, -90), (full, -90), (unaligned, -90), (full, 0),
         ]):
             write_message(decoder.process.stdin, {
                 "type": "video", "session": 1, "epoch": 1, "codec": "hevc",
@@ -132,14 +134,19 @@ class ProtocolTest(unittest.TestCase):
             picture, pixels = decoder.until("picture")
             decoder.until("decoded")
             self.assertEqual(len(pixels), picture["width"] * picture["height"] * 4)
+            if rotation:
+                with self.subTest(sequence=sequence):
+                    width, height = picture["width"], picture["height"]
+                    edge = (height // 2 * width + width - 2) * 4
+                    self.assertGreater(pixels[edge + 1], 24)
             pictures.append(picture)
 
         self.assertNotEqual(pictures[0]["height"], pictures[1]["height"])
-        # The old viewer fitted to the decoded size when no display size was sent.
+        # Encoder size changes must not change the mirror's fitted display.
         self.assertEqual(
             [(picture.get("display_width", picture["width"]),
               picture.get("display_height", picture["height"])) for picture in pictures],
-            [(2778, 1284), (2778, 1284), (2778, 1284), (1284, 2778)],
+            [(2778, 1284)] * 4 + [(1284, 2778)],
         )
 
     def test_encoder_padding_does_not_become_a_landscape_gap_after_rotation(self):
