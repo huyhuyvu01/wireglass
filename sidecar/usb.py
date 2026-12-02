@@ -15,7 +15,7 @@ from pymobiledevice3.remote.core_device.device_info import DeviceInfoService
 from pymobiledevice3.remote.core_device.display_service import DisplayService, is_media_in_use_error
 from pymobiledevice3.remote.core_device.hid_service import (
     HID_BUTTON_STATE_DOWN, HID_BUTTON_STATE_UP, IndigoHIDService,
-    KEY_C, KEY_LBRACKET, KEY_LEFT_GUI, KEY_V,
+    KEY_A, KEY_C, KEY_LBRACKET, KEY_LEFT_GUI, KEY_V,
     TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE, TouchscreenContact, UniversalHIDServiceService,
 )
 from pymobiledevice3.remote.core_device.orientation_service import OrientationService
@@ -586,6 +586,8 @@ class UsbBackend:
             await self.mirror.pinch(pinch_paths(header["fingers"]))
         elif op == "keyboard":
             await self.mirror.keyboard(keyboard_usages(header["usages"]))
+        elif op == "select_all":
+            await self.mirror.key_shortcut(KEY_A)
         elif op == "back":
             await self.mirror.key_shortcut(KEY_LBRACKET)
         elif op in ("home", "app_switcher"):

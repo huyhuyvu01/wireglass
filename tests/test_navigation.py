@@ -45,6 +45,18 @@ class NavigationTest(unittest.IsolatedAsyncioTestCase):
             })
         self.mirror.hid.send_touchscreen.assert_not_awaited()
 
+    async def test_select_all_holds_command_before_pressing_a(self):
+        hid = self.mirror.hid
+        keyboard_id = 0x100002001
+        hid.create_keyboard_service.return_value = keyboard_id
+        await self.backend.command({"type": "select_all", "session": 1})
+        self.assertEqual(hid.send_keyboard.await_args_list, [
+            call(keyboard_id, (0xE3,)),
+            call(keyboard_id, (0xE3, 0x04)),
+            call(keyboard_id, (0xE3,)),
+            call(keyboard_id),
+        ])
+
     async def test_back_sends_command_left_bracket_without_touching_the_app(self):
         hid = self.mirror.hid
         keyboard_id = 0x100002001

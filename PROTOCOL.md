@@ -18,6 +18,7 @@ Every header is an object with integer `v: 1` and a string `type`. The header li
 | `swipe` | `session`, plus `start` and `end` coordinate pairs `[x, y]` in the same space as `touch`. Performs a paced single-contact swipe and releases it. The viewer uses this for the Forward shortcut. |
 | `pinch` | `session` and `fingers` containing two paths, each `[[start_x, start_y], [end_x, end_y]]` in the same space as `touch`. Moves the two contacts together and releases both. |
 | `keyboard` | `session` and `usages`, the complete set of currently held HID Keyboard usages (distinct integers from 4 to 239). An empty list releases every key. |
+| `select_all` | `session`. Sends Command+A through the device's virtual keyboard. |
 | `clipboard_read` | `session`, a positive `request` ID, and boolean `copy`. With `copy: true`, sends Command+C and waits for a new copy. With `copy: false`, reads the existing device clipboard. |
 | `clipboard_write` | `session`, a positive `request` ID, boolean `paste` and a nonempty UTF-8 payload. Sets the device clipboard, then sends Command+V if `paste` is true. |
 | `back` | `session`. Sends Command+[ through the device's virtual keyboard. The foreground app decides how to handle the shortcut. |

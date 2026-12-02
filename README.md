@@ -8,7 +8,7 @@ Start a short upward drag at or just below the bottom of the mirrored screen to 
 
 Click the mirrored screen and type to send keys to the device. Wireglass uses US keyboard mappings and forwards modifier keys, arrows, and held keys. Super or Windows maps to Command, and Alt maps to Option. Press **F6** to switch keyboard focus between the device and Wireglass. When Wireglass has focus, **Tab** moves through its controls. Opening Settings or leaving the mirror window releases held keys.
 
-With the mirror focused, **Ctrl+C** copies selected text from the device to the PC. **Ctrl+V** sends PC clipboard text to the device and pastes it into the focused field. If you already used **Copy** on the device, press **Ctrl+Shift+C** to bring that text to the PC. **Ctrl+Shift+V** prepares the device clipboard for pasting with its onscreen menu. On macOS, use **Command** in place of **Ctrl** for these clipboard shortcuts. Transfers support plain text up to 1 MiB.
+With the mirror focused, **Ctrl+A** selects all text in the focused field. **Ctrl+C** copies selected text from the device to the PC, and **Ctrl+V** pastes PC clipboard text into the focused device field. If you already used **Copy** on the device, press **Ctrl+Shift+C** to bring that text to the PC. **Ctrl+Shift+V** prepares the device clipboard for pasting with its onscreen menu. On macOS, use **Command** in place of **Ctrl** for these shortcuts. Transfers support plain text up to 1 MiB.
 
 In **Settings**, enable **Mouse wheel zoom** to send two-finger gestures over the mirrored screen. Scroll up to zoom in and down to zoom out in games and apps that support pinch gestures. The setting starts off and saves across launches.
 

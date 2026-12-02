@@ -119,6 +119,9 @@ pub enum Command {
         session: u32,
         usages: Vec<u8>,
     },
+    SelectAll {
+        session: u32,
+    },
     ClipboardRead {
         session: u32,
         request: u64,

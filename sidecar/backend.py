@@ -8,7 +8,7 @@ import sys
 from wire import MAX_CLIPBOARD, read_message, write_message
 
 log = logging.getLogger(__name__)
-INPUT_COMMANDS = {"touch", "rotate", "swipe", "pinch", "keyboard", "back", "home", "app_switcher"}
+INPUT_COMMANDS = {"touch", "rotate", "swipe", "pinch", "keyboard", "select_all", "back", "home", "app_switcher"}
 CLIPBOARD_COMMANDS = {"clipboard_read": "copy", "clipboard_write": "paste"}
 
 

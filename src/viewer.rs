@@ -586,23 +586,32 @@ impl Viewer {
             }
         }
         if self.keyboard_active(window) {
-            if modifiers.secondary()
-                && !modifiers.alt
-                && !(modifiers.control && modifiers.platform)
-                && let Some(shortcut) = ClipboardShortcut::from_key(key)
+            if modifiers.secondary() && !modifiers.alt && !(modifiers.control && modifiers.platform)
             {
-                if !event.is_held {
-                    if let Some(command) =
-                        self.clipboard
-                            .press(shortcut, modifiers.shift, self.session, cx)
-                    {
+                if key == "a" && !modifiers.shift {
+                    if !event.is_held {
                         self.release_keys();
-                        self.send(command);
+                        self.send(Command::SelectAll {
+                            session: self.session,
+                        });
                     }
-                    cx.notify();
+                    cx.stop_propagation();
+                    return;
                 }
-                cx.stop_propagation();
-                return;
+                if let Some(shortcut) = ClipboardShortcut::from_key(key) {
+                    if !event.is_held {
+                        if let Some(command) =
+                            self.clipboard
+                                .press(shortcut, modifiers.shift, self.session, cx)
+                        {
+                            self.release_keys();
+                            self.send(command);
+                        }
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
             }
             if self.clipboard.status.take().is_some() {
                 cx.notify();
