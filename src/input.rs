@@ -56,74 +56,6 @@ impl Screen {
         ]
     }
 
-    pub fn back_target(
-        self,
-        pixels: &[u8],
-        (width, height): (u32, u32),
-        tablet: bool,
-    ) -> Option<(u16, u16)> {
-        // Look for the standard UIKit back chevron in the leading end of the
-        // navigation bar. Leave the app alone if the bar has no clear match.
-        const MIN_CONTRAST: i32 = 80;
-        let reference = if tablet { 800. } else { 360. };
-        let scale = width.min(height) as f32 / reference;
-        let brightness = |x: i32, y: i32| {
-            let x = (x as f32 * scale).round() as usize;
-            let y = (y as f32 * scale).round() as usize;
-            let [b, g, r, _] = pixels[(y * width as usize + x) * 4..][..4] else {
-                unreachable!()
-            };
-            (i32::from(r) + 2 * i32::from(g) + i32::from(b)) / 4
-        };
-        let (x_end, y_start, y_end) = if width > height {
-            (106, 14, 62)
-        } else {
-            (64, 40, 88)
-        };
-        let mut candidates = Vec::new();
-        for y in y_start..y_end {
-            for x in 18..x_end {
-                for half_height in 6..=10 {
-                    let mut contrast = 255;
-                    let mut background_low = 255;
-                    let mut background_high = 0;
-                    let polarity = (brightness(x, y) - brightness(x + 4, y)).signum();
-                    for sample in -3_i32..=3 {
-                        let dy = (sample * half_height) / 4;
-                        let stroke_x = x + dy.abs();
-                        let mut stroke =
-                            [-1, 0, 1].map(|dx| brightness(stroke_x + dx, y + dy) * polarity);
-                        stroke.sort_unstable();
-                        let flank = [-4, 4].map(|dx| brightness(stroke_x + dx, y + dy));
-                        background_low = background_low.min(flank[0].min(flank[1]));
-                        background_high = background_high.max(flank[0].max(flank[1]));
-                        contrast = contrast
-                            .min(stroke[1] - (flank[0] * polarity).max(flank[1] * polarity));
-                        if contrast < MIN_CONTRAST {
-                            break;
-                        }
-                    }
-                    // Nearby pixels should be the button's surface, with a
-                    // fairly even tone across both sides of the chevron.
-                    if contrast >= MIN_CONTRAST && background_high - background_low <= 48 {
-                        candidates.push((contrast, x, y));
-                    }
-                }
-            }
-        }
-        let &(score, x, y) = candidates.iter().max()?;
-        if candidates.iter().any(|&(other, xx, yy)| {
-            other * 2 >= score && ((x - xx).abs() > 10 || (y - yy).abs() > 10)
-        }) {
-            return None;
-        }
-        Some(hid_point(
-            (x + 4) as f32 * scale / width as f32,
-            y as f32 * scale / height as f32,
-            self.rotation,
-        ))
-    }
-
     pub fn pinch(self, position: Point<Pixels>, steps: f32) -> [TouchPath; 2] {
         let (x, y) = self.offset(position);
         let width = f32::from(self.bounds.size.width);
@@ -246,38 +178,6 @@ mod tests {
         assert_eq!(hid_point(0., 0., -90), (65535, 0));
         assert_eq!(hid_point(1.12, -0.12, 90), (0, 0));
         assert_eq!(hid_point(0.25, 0.75, 90), (49151, 49151));
-    }
-
-    #[test]
-    fn back_taps_the_navigation_chevron_instead_of_a_row() {
-        for (width, height, rotation, y, fill) in [
-            (360, 780, 0, 58, 225),
-            (780, 360, 90, 25, 30),
-            (780, 360, -90, 25, 225),
-        ] {
-            let mut frame =
-                image::RgbaImage::from_pixel(width, height, image::Rgba([255 - fill; 4]));
-            let chevron = |frame: &mut image::RgbaImage, y: u32, fill: u8| {
-                for dy in -8_i32..=8 {
-                    let x = 31 + dy.unsigned_abs();
-                    for x in x - 1..=x + 1 {
-                        frame.put_pixel(
-                            x,
-                            y.checked_add_signed(dy).unwrap(),
-                            image::Rgba([fill; 4]),
-                        );
-                    }
-                }
-            };
-            let screen = screen(width as f32, height as f32, rotation);
-            chevron(&mut frame, 150, fill);
-            chevron(&mut frame, y, if fill > 128 { 85 } else { 170 });
-            assert_eq!(screen.back_target(&frame, (width, height), false), None);
-            chevron(&mut frame, y, fill);
-            let target = screen.back_target(&frame, (width, height), false).unwrap();
-            let expected = hid_point(35. / width as f32, y as f32 / height as f32, rotation);
-            assert!(target.0.abs_diff(expected.0) < 500 && target.1.abs_diff(expected.1) < 500);
-        }
     }
 
     #[test]

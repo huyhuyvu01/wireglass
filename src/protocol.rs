@@ -114,6 +114,9 @@ pub enum Command {
         session: u32,
         fingers: [TouchPath; 2],
     },
+    Back {
+        session: u32,
+    },
     Home {
         session: u32,
     },

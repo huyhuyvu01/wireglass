@@ -45,6 +45,19 @@ class NavigationTest(unittest.IsolatedAsyncioTestCase):
             })
         self.mirror.hid.send_touchscreen.assert_not_awaited()
 
+    async def test_back_sends_command_left_bracket_without_touching_the_app(self):
+        hid = self.mirror.hid
+        keyboard_id = 0x100002001
+        hid.create_keyboard_service.return_value = keyboard_id
+        for _ in range(2):
+            await self.backend.command({"type": "back", "session": 1})
+        hid.create_keyboard_service.assert_awaited_once_with(product="Wireglass keyboard")
+        self.assertEqual(hid.send_keyboard.await_args_list, [
+            call(keyboard_id, (0xE3, 0x2F)),
+            call(keyboard_id),
+        ] * 2)
+        hid.send_touchscreen.assert_not_awaited()
+
     async def test_app_switcher_double_presses_home_without_touching_the_app(self):
         service_name = usb.IndigoHIDService.SERVICE_NAME
         with patch.object(usb, "IndigoHIDService") as factory, patch.object(asyncio, "sleep") as sleep:

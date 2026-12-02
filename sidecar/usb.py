@@ -15,6 +15,7 @@ from pymobiledevice3.remote.core_device.device_info import DeviceInfoService
 from pymobiledevice3.remote.core_device.display_service import DisplayService, is_media_in_use_error
 from pymobiledevice3.remote.core_device.hid_service import (
     HID_BUTTON_STATE_DOWN, HID_BUTTON_STATE_UP, IndigoHIDService,
+    KEY_LBRACKET, KEY_LEFT_GUI,
     TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE, TouchscreenContact, UniversalHIDServiceService,
 )
 from pymobiledevice3.remote.core_device.orientation_service import OrientationService
@@ -139,6 +140,7 @@ class Mirror:
         self.hid = None
         self.hid_stream = None
         self.service_id = None
+        self.keyboard_id = None
         self.contact = None
 
     async def video(self, send, session, metalive, dim_on_connect=False):
@@ -205,6 +207,7 @@ class Mirror:
             if self.hid is not None:
                 old, self.hid = self.hid, None
                 self.service_id = None
+                self.keyboard_id = None
                 self.contact = None
                 await old.close()
             hid = UniversalHIDServiceService(self.rsd)
@@ -283,6 +286,19 @@ class Mirror:
             if app_switcher:
                 await asyncio.sleep(HOME_DOUBLE_PRESS_GAP)
                 await press_consumer_button(service, CONSUMER_MENU)
+
+    async def back(self):
+        async with asyncio.timeout(5):
+            await self.ensure_hid()
+            hid = self.hid
+            if self.keyboard_id is None:
+                self.keyboard_id = await hid.create_keyboard_service(product="Wireglass keyboard")
+            keyboard_id = self.keyboard_id
+            try:
+                await hid.send_keyboard(keyboard_id, (KEY_LEFT_GUI, KEY_LBRACKET))
+                await asyncio.sleep(0.05)
+            finally:
+                await hid.send_keyboard(keyboard_id)
 
     async def dim_display(self, send, session):
         service_available = IndigoHIDService.SERVICE_NAME in self.rsd.peer_info["Services"]
@@ -496,6 +512,8 @@ class UsbBackend:
             await self.mirror.swipe(touch_point(header["start"]), touch_point(header["end"]))
         elif op == "pinch":
             await self.mirror.pinch(pinch_paths(header["fingers"]))
+        elif op == "back":
+            await self.mirror.back()
         elif op in ("home", "app_switcher"):
             await self.mirror.press_home(app_switcher=op == "app_switcher")
         elif op == "rotate":

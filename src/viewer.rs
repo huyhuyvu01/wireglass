@@ -27,7 +27,6 @@ const HINT_HEIGHT: f32 = 18.;
 const SETTINGS_GAP: f32 = 8.;
 const MIN_WIDTH: f32 = 256.;
 const MIN_HEIGHT: f32 = 220.;
-const NO_BACK_BUTTON: &str = "No Back button detected";
 
 #[derive(Clone, Copy)]
 enum Contact {
@@ -362,7 +361,7 @@ impl Viewer {
         }
     }
 
-    fn end_touch(&mut self, position: Point<Pixels>, outside_stage: bool, cx: &mut Context<Self>) {
+    fn end_touch(&mut self, position: Point<Pixels>, outside_stage: bool) {
         let Some(screen) = self.screen.get() else {
             self.cancel_contact();
             return;
@@ -375,7 +374,7 @@ impl Viewer {
             Some(Contact::Edge(press)) => {
                 let (forward, sideways) = press.edge.travel(press.start, position);
                 if press.edge.reached(screen, forward, sideways) {
-                    self.navigate(press.edge, cx);
+                    self.navigate(press.edge);
                 } else if let Some(point) = press.tap
                     && !outside_stage
                     && (!press.moved || forward.abs().max(sideways) >= 6.)
@@ -388,7 +387,7 @@ impl Viewer {
         }
     }
 
-    fn navigate(&mut self, edge: Edge, cx: &mut Context<Self>) {
+    fn navigate(&mut self, edge: Edge) {
         if self.demo || !self.ready {
             return;
         }
@@ -399,25 +398,7 @@ impl Viewer {
         let session = self.session;
         match edge {
             Edge::Bottom => self.send(Command::Home { session }),
-            Edge::Left => {
-                let image_size = (self.picture.width, self.picture.height);
-                let target = self
-                    .picture
-                    .image
-                    .as_bytes(0)
-                    .and_then(|pixels| screen.back_target(pixels, image_size, self.tablet));
-                if let Some(target) = target {
-                    self.send_touch(Touch::Down, target);
-                    self.send_touch(Touch::Up, target);
-                    if self.hover_hint == Some(NO_BACK_BUTTON) {
-                        self.hover_hint = None;
-                        cx.notify();
-                    }
-                } else {
-                    self.hover_hint = Some(NO_BACK_BUTTON);
-                    cx.notify();
-                }
-            }
+            Edge::Left => self.send(Command::Back { session }),
             Edge::Right => {
                 let [start, end] = screen.forward_swipe();
                 self.send(Command::Swipe {
@@ -550,9 +531,9 @@ impl Viewer {
 
     fn perform(&mut self, action: MirrorAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            MirrorAction::Back => self.navigate(Edge::Left, cx),
-            MirrorAction::Home => self.navigate(Edge::Bottom, cx),
-            MirrorAction::Forward => self.navigate(Edge::Right, cx),
+            MirrorAction::Back => self.navigate(Edge::Left),
+            MirrorAction::Home => self.navigate(Edge::Bottom),
+            MirrorAction::Forward => self.navigate(Edge::Right),
             MirrorAction::AppSwitcher => self.open_app_switcher(),
             MirrorAction::RotateLeft => self.rotate("left"),
             MirrorAction::RotateRight => self.rotate("right"),
@@ -583,12 +564,17 @@ impl Viewer {
                 view.focus.focus(window, cx);
                 view.begin_touch(event.position, window, cx);
             }))
-            .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, _| view.move_touch(event.position)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|view, event: &MouseUpEvent, _, cx| {
-                view.end_touch(event.position, false, cx);
+            .on_mouse_down(MouseButton::Right, cx.listener(|view, event: &MouseDownEvent, _, _| {
+                if view.screen.get().is_some_and(|screen| screen.contains(event.position)) {
+                    view.navigate(Edge::Left);
+                }
             }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|view, event: &MouseUpEvent, _, cx| {
-                view.end_touch(event.position, true, cx);
+            .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, _| view.move_touch(event.position)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|view, event: &MouseUpEvent, _, _| {
+                view.end_touch(event.position, false);
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|view, event: &MouseUpEvent, _, _| {
+                view.end_touch(event.position, true);
             }))
             .child(canvas(
                 move |bounds, _, _| {
@@ -653,10 +639,7 @@ impl Viewer {
             .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
                 if *hovered {
                     view.hover_hint = Some(label);
-                } else if view.hover_hint == Some(label)
-                    || (matches!(action, MirrorAction::Back)
-                        && view.hover_hint == Some(NO_BACK_BUTTON))
-                {
+                } else if view.hover_hint == Some(label) {
                     view.hover_hint = None;
                 }
                 cx.notify();
@@ -702,7 +685,7 @@ impl Viewer {
                     .child(self.mini_button(
                         MirrorAction::Back,
                         "back",
-                        "Back · Ctrl+Shift+B",
+                        "Back shortcut · Ctrl+Shift+B",
                         navigate,
                         cx,
                     ))

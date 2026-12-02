@@ -8,7 +8,7 @@ import sys
 from wire import read_message, write_message
 
 log = logging.getLogger(__name__)
-INPUT_COMMANDS = {"touch", "rotate", "swipe", "pinch", "home", "app_switcher"}
+INPUT_COMMANDS = {"touch", "rotate", "swipe", "pinch", "back", "home", "app_switcher"}
 
 
 async def run(source, target, demo, device=None):
