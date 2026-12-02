@@ -10,6 +10,27 @@ from PIL import Image
 from wire import read_message, write_message
 
 MAX_EDGE = 1600
+MAX_EDGE_PADDING = 24
+
+
+def unpadded_extent(luma, extent, stride, cross_extent, cross_stride):
+    # Look for a thin, near-black strip at the end of a macroblock-aligned axis.
+    # Require a bright boundary so a dark frame or a wide black border stays intact.
+    if extent % 16:
+        return extent
+    limit = min(MAX_EDGE_PADDING, extent // 32)
+    margin = cross_extent // 8
+    start = margin * cross_stride
+    stop = (cross_extent - margin) * cross_stride
+    step = max(1, (cross_extent - 2 * margin) // 24) * cross_stride
+    for padding in range(limit + 1):
+        edge = (extent - 1 - padding) * stride
+        samples = luma[edge + start:edge + stop:step]
+        if max(samples) > 22:
+            if padding >= 3 and sum(value >= 32 for value in samples) * 4 >= len(samples):
+                return extent - padding
+            break
+    return extent
 
 
 def decoded_image(frame, metadata):
@@ -27,6 +48,14 @@ def decoded_image(frame, metadata):
             crop_w, crop_h = width, height
     else:
         crop_w, crop_h = width, height
+
+    if frame.format.name in ("yuv420p", "yuvj420p", "nv12"):
+        # Encoder padding belongs to the source axes, even when it appears as a
+        # top or left strip after rotation. Inspect luma before scaling or rotating.
+        plane = frame.planes[0]
+        luma = memoryview(plane)
+        crop_w = min(crop_w, unpadded_extent(luma, width, 1, height, plane.line_size))
+        crop_h = min(crop_h, unpadded_extent(luma, height, plane.line_size, width, 1))
 
     scale = min(1, MAX_EDGE / max(crop_w, crop_h))
     if crop_w == width and crop_h == height and degrees == 0:

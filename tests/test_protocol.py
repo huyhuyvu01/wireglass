@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "sidecar"))
 from wire import read_message, write_message
 
 
-def hevc_keyframe(width, height, banner=False):
+def hevc_keyframe(width, height, banner=False, padding=(0, 0)):
     encoder = av.CodecContext.create("libx265", "w")
     encoder.width, encoder.height = width, height
     encoder.pix_fmt = "yuv420p"
@@ -26,6 +26,9 @@ def hevc_keyframe(width, height, banner=False):
         "x265-params": "log-level=error:pools=1:frame-threads=1:keyint=1:repeat-headers=1",
     }
     image = Image.new("RGB", (width, height), (28, 52, 68))
+    right, bottom = padding
+    image.paste((0, 0, 0), (width - right, 0, width, height))
+    image.paste((0, 0, 0), (0, height - bottom, width, height))
     if banner:
         draw = ImageDraw.Draw(image)
         draw.rounded_rectangle((width // 6, height // 10, width * 5 // 6, height // 5),
@@ -138,6 +141,50 @@ class ProtocolTest(unittest.TestCase):
               picture.get("display_height", picture["height"])) for picture in pictures],
             [(2778, 1284), (2778, 1284), (2778, 1284), (1284, 2778)],
         )
+
+    def test_encoder_padding_does_not_become_a_landscape_gap_after_rotation(self):
+        decoder = Peer("decode.py")
+        self.addCleanup(decoder.close)
+        full = hevc_keyframe(1280, 2768)
+        padded = hevc_keyframe(1280, 2768, padding=(16, 16))
+
+        for sequence, (packet, rotation) in enumerate([
+            (full, -90), (full, 0), (padded, -90), (padded, 90),
+        ]):
+            with self.subTest(rotation=rotation, after_portrait=sequence >= 2):
+                write_message(decoder.process.stdin, {
+                    "type": "video", "session": 1, "epoch": 1, "codec": "hevc",
+                    "rotation": rotation, "display_width": 1284, "display_height": 2778,
+                    "received_us": sequence,
+                }, packet)
+                picture, pixels = decoder.until("picture")
+                decoder.until("decoded")
+                display = (2778, 1284) if rotation else (1284, 2778)
+                self.assertEqual((picture["display_width"], picture["display_height"]), display)
+                self.assertEqual(picture["rotation"], rotation % 360)
+                width, height = picture["width"], picture["height"]
+                row = height - 1 if rotation == 90 else 0
+                sample = (row * width + width // 2) * 4
+                # Downscaling can darken the edge pixel. Padding is near black.
+                self.assertGreater(pixels[sample + 1], 24)
+                if rotation:
+                    column = 0 if rotation == 90 else width - 1
+                    sample = (height // 2 * width + column) * 4
+                    self.assertGreater(pixels[sample + 1], 24)
+
+    def test_decoder_preserves_a_wide_black_border(self):
+        decoder = Peer("decode.py")
+        self.addCleanup(decoder.close)
+        packet = hevc_keyframe(320, 656, padding=(32, 0))
+        write_message(decoder.process.stdin, {
+            "type": "video", "session": 1, "epoch": 1, "codec": "hevc",
+            "rotation": -90, "display_width": 320, "display_height": 656,
+            "received_us": 0,
+        }, packet)
+        picture, pixels = decoder.until("picture")
+        self.assertEqual((picture["width"], picture["height"]), (656, 320))
+        sample = picture["width"] // 2 * 4
+        self.assertEqual(pixels[sample:sample + 3], b"\0\0\0")
 
 
 if __name__ == "__main__":
