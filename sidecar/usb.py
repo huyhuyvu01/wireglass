@@ -34,10 +34,11 @@ DEVELOPER_MODE = (
     "Turn it on, restart, then confirm Turn On and enter the passcode. Retry when ready."
 )
 CONSUMER_PAGE = 0x0C
+CONSUMER_MENU = 0x40
 # Apple Accessory Design Guidelines, table 14-3.
 BRIGHTNESS_DOWN = 0x70
 DIM_HOLD_SECONDS = 4
-APP_SWITCHER_HOLD_SECONDS = 0.4
+HOME_DOUBLE_PRESS_GAP = 0.08
 
 
 class SetupError(Exception):
@@ -237,7 +238,7 @@ class Mirror:
             )
         self.contact = None if release else (x, y, started)
 
-    async def swipe(self, start, end, *, hold=0):
+    async def swipe(self, start, end):
         x1, y1 = start
         x2, y2 = end
         steps = 12
@@ -248,9 +249,6 @@ class Mirror:
                 fraction = step / steps
                 await self.touch("move", round(x1 + fraction * (x2 - x1)),
                                  round(y1 + fraction * (y2 - y1)))
-            if hold:
-                await asyncio.sleep(hold)
-                await self.touch("move", x2, y2)
             await self.touch("up", x2, y2)
         finally:
             if self.contact is not None:
@@ -273,14 +271,18 @@ class Mirror:
                 await asyncio.wait_for(hid.send_multitouch(lifts, service_id=service_id), timeout=0.2)
             raise
 
-    async def home(self):
+    async def press_home(self, app_switcher=False):
+        action = "opening App Switcher" if app_switcher else "going Home"
         if self.service_id is None:
-            raise SetupError("not_ready", "Wait for the live screen before going Home.")
+            raise SetupError("not_ready", f"Wait for the live screen before {action}.")
         if IndigoHIDService.SERVICE_NAME not in self.rsd.peer_info["Services"]:
-            raise SetupError("home_unavailable", "The device's developer image does not provide Home control.")
+            raise SetupError("home_unavailable", f"The device does not provide the Home control needed for {action}.")
         async with asyncio.timeout(5), IndigoHIDService(self.rsd) as service:
             # Consumer Menu is the Home action exposed by CoreDevice's button service.
-            await press_consumer_button(service, 0x40)
+            await press_consumer_button(service, CONSUMER_MENU)
+            if app_switcher:
+                await asyncio.sleep(HOME_DOUBLE_PRESS_GAP)
+                await press_consumer_button(service, CONSUMER_MENU)
 
     async def dim_display(self, send, session):
         service_available = IndigoHIDService.SERVICE_NAME in self.rsd.peer_info["Services"]
@@ -492,13 +494,10 @@ class UsbBackend:
             await self.mirror.touch(header["phase"], *touch_point((header["x"], header["y"])))
         elif op == "swipe":
             await self.mirror.swipe(touch_point(header["start"]), touch_point(header["end"]))
-        elif op == "app_switcher":
-            await self.mirror.swipe(touch_point(header["start"]), touch_point(header["end"]),
-                                    hold=APP_SWITCHER_HOLD_SECONDS)
         elif op == "pinch":
             await self.mirror.pinch(pinch_paths(header["fingers"]))
-        elif op == "home":
-            await self.mirror.home()
+        elif op in ("home", "app_switcher"):
+            await self.mirror.press_home(app_switcher=op == "app_switcher")
         elif op == "rotate":
             if header["direction"] not in ("left", "right"):
                 raise ValueError("invalid rotation direction")

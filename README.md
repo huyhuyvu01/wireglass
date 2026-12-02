@@ -4,7 +4,7 @@ Wireglass mirrors and controls trusted iPhones and iPads over USB on iOS/iPadOS 
 
 The [hardware run](HARDWARE.md) covers an iPhone on Ubuntu. Windows and iPad hardware verification are pending.
 
-Start a short upward drag at or just below the bottom of the mirrored screen to go Home. For Back, drag right from at or just outside the left edge. The floating toolbar offers **Back**, **Home**, and **App Switcher**. App Switcher swipes up from the bottom of the current orientation and pauses at the center. With the mirror focused, **Ctrl+Shift+B** sends Back, **Ctrl+Shift+H** sends Home, **Ctrl+Shift+M** opens App Switcher, and **Ctrl+Shift+F** sends Forward. Back and Forward require support for the corresponding edge gesture in the foreground app. Use **Ctrl+Shift+Left** or **Right** to rotate and **Ctrl+Shift+D** to disconnect.
+Start a short upward drag at or just below the bottom of the mirrored screen to go Home. **Back** taps a detected iOS navigation chevron. You can also drag right from just outside the left edge to trigger it. Apps with custom navigation controls may require a direct click on the mirrored screen. **App Switcher** opens the system app cards in either orientation. With the mirror focused, **Ctrl+Shift+B** triggers Back, **Ctrl+Shift+H** sends Home, **Ctrl+Shift+M** opens App Switcher, and **Ctrl+Shift+F** swipes from the right edge for apps that support Forward. Use **Ctrl+Shift+Left** or **Right** to rotate and **Ctrl+Shift+D** to disconnect.
 
 In **Settings**, enable **Mouse wheel zoom** to send two-finger gestures over the mirrored screen. Scroll up to zoom in and down to zoom out in games and apps that support pinch gestures. The setting starts off and saves across launches.
 

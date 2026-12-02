@@ -45,42 +45,19 @@ class NavigationTest(unittest.IsolatedAsyncioTestCase):
             })
         self.mirror.hid.send_touchscreen.assert_not_awaited()
 
-    async def test_app_switcher_holds_at_the_center_before_releasing(self):
-        reports = self.mirror.hid.send_touchscreen.await_args_list
-
-        async def sleep(seconds):
-            if seconds == usb.APP_SWITCHER_HOLD_SECONDS:
-                self.assertEqual(len(reports), 13)
-                self.assertEqual(reports[-1], call(
-                    usb.TOUCHSCREEN_STATE_CONTACT, 32768, 32768, service_id=257,
-                ))
-
-        with patch.object(asyncio, "sleep", side_effect=sleep) as pause:
-            await self.backend.command({
-                "type": "app_switcher", "session": 1, "start": [197, 32768], "end": [32768, 32768],
-            })
-
-        self.assertIn(call(usb.APP_SWITCHER_HOLD_SECONDS), pause.await_args_list)
-        self.assertEqual(reports[0], call(usb.TOUCHSCREEN_STATE_CONTACT, 197, 32768, service_id=257))
-        self.assertEqual(reports[-2], call(usb.TOUCHSCREEN_STATE_CONTACT, 32768, 32768, service_id=257))
-        self.assertEqual(reports[-1], call(usb.TOUCHSCREEN_STATE_RELEASE, 32768, 32768, service_id=257))
-        self.assertIsNone(self.mirror.contact)
-
-    async def test_cancelling_app_switcher_during_the_hold_releases_contact(self):
-        async def sleep(seconds):
-            if seconds == usb.APP_SWITCHER_HOLD_SECONDS:
-                raise asyncio.CancelledError
-
-        with patch.object(asyncio, "sleep", side_effect=sleep):
-            with self.assertRaises(asyncio.CancelledError):
-                await self.backend.command({
-                    "type": "app_switcher", "session": 1, "start": [32768, 65338], "end": [32768, 32768],
-                })
-
-        self.mirror.hid.send_touchscreen.assert_awaited_with(
-            usb.TOUCHSCREEN_STATE_RELEASE, 32768, 32768, service_id=257,
-        )
-        self.assertIsNone(self.mirror.contact)
+    async def test_app_switcher_double_presses_home_without_touching_the_app(self):
+        service_name = usb.IndigoHIDService.SERVICE_NAME
+        with patch.object(usb, "IndigoHIDService") as factory, patch.object(asyncio, "sleep") as sleep:
+            factory.SERVICE_NAME = service_name
+            service = factory.return_value.__aenter__.return_value
+            service.send_button = AsyncMock()
+            await self.backend.command({"type": "app_switcher", "session": 1})
+            self.assertEqual(service.send_button.await_args_list, [
+                call(0x0C, 0x40, usb.HID_BUTTON_STATE_DOWN),
+                call(0x0C, 0x40, usb.HID_BUTTON_STATE_UP),
+            ] * 2)
+            self.assertEqual(sleep.await_args_list, [call(0.05), call(usb.HOME_DOUBLE_PRESS_GAP), call(0.05)])
+        self.mirror.hid.send_touchscreen.assert_not_awaited()
 
     async def test_home_presses_and_releases_the_system_button(self):
         service_name = usb.IndigoHIDService.SERVICE_NAME

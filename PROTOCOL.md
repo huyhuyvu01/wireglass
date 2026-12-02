@@ -15,10 +15,10 @@ Every header is an object with integer `v: 1` and a string `type`. The header li
 | `start` | `session` is a nonzero unsigned 32-bit number chosen by the parent. `device` is an ID from the current device list or the worker's configured `--device` ID. Optional boolean `dim_on_connect` defaults to false and requests minimum device brightness at each live USB connection in this session. Replaces the previous session in the same worker. |
 | `stop` | `session` stops the selected session and its reconnect attempts. |
 | `touch` | `session`, `phase` (`down`, `move`, `up`, `cancel`), and integer `x` and `y` in 0…65535 in the unrotated frame's coordinate space. The app inverts the displayed rotation and maps only the fitted image rectangle. One contact is supported. |
-| `swipe` | `session`, plus `start` and `end` coordinate pairs `[x, y]` in the same space as `touch`. Performs a paced single-contact swipe and releases it. The viewer uses this for Back and Forward in apps that support the corresponding edge gestures. |
+| `swipe` | `session`, plus `start` and `end` coordinate pairs `[x, y]` in the same space as `touch`. Performs a paced single-contact swipe and releases it. The viewer uses this for the Forward shortcut. |
 | `pinch` | `session` and `fingers` containing two paths, each `[[start_x, start_y], [end_x, end_y]]` in the same space as `touch`. Moves the two contacts together and releases both. |
 | `home` | `session`. Requests the system Home action through the device's button service. |
-| `app_switcher` | `session`, plus `start` and `end` in the same space as `touch`. Swipes from the visual bottom edge to the center, pauses with contact held, then releases. |
+| `app_switcher` | `session`. Opens the system App Switcher via a double press through the device's Home control. |
 | `rotate` | `session`, `direction` (`left` or `right`). Requests a device rotation. Observe the resulting display updates to determine what was applied. |
 
 ## Events
