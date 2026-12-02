@@ -8,7 +8,7 @@ use crate::{
 use gpui::{
     Animation, AnimationExt, App, Bounds, BoxShadow, Context, Corners, Div, Entity, FocusHandle,
     FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    RenderImage, ResizeEdge, ScrollWheelEvent, SharedString, Size, Subscription, Window,
+    RenderImage, ResizeEdge, ScrollWheelEvent, Size, Subscription, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions,
     canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, size,
 };
@@ -23,6 +23,7 @@ use std::{
 
 const OUTER_MARGIN: f32 = 12.;
 const TOOLBAR_HEIGHT: f32 = 40.;
+const HINT_HEIGHT: f32 = 18.;
 const MIN_WIDTH: f32 = 256.;
 const MIN_HEIGHT: f32 = 220.;
 
@@ -44,7 +45,6 @@ struct EdgePress {
 pub struct Viewer {
     commands: mpsc::Sender<Command>,
     demo: bool,
-    device_name: SharedString,
     tablet: bool,
     session: u32,
     state: State,
@@ -57,6 +57,7 @@ pub struct Viewer {
     screen: Rc<Cell<Option<Screen>>>,
     contact: Option<Contact>,
     settings_open: bool,
+    hover_hint: Option<&'static str>,
     focus: FocusHandle,
     settings_focus: FocusHandle,
     pending_zoom: Option<(Point<Pixels>, f32)>,
@@ -114,7 +115,6 @@ impl Viewer {
         Self {
             commands,
             demo,
-            device_name: device.name.clone().into(),
             tablet: device.is_tablet(),
             session,
             state: State::Live,
@@ -127,6 +127,7 @@ impl Viewer {
             screen: Rc::new(Cell::new(None)),
             contact: None,
             settings_open: false,
+            hover_hint: None,
             focus,
             settings_focus: cx.focus_handle(),
             pending_zoom: None,
@@ -475,6 +476,7 @@ impl Viewer {
     fn toggle_settings(&mut self, cx: &mut Context<Self>) {
         self.cancel_contact();
         self.settings_open = !self.settings_open;
+        self.hover_hint = None;
         cx.notify();
     }
 
@@ -507,9 +509,6 @@ impl Viewer {
                 "d" => MirrorAction::Disconnect,
                 _ => return,
             };
-            if self.settings_open {
-                self.close_settings(window, cx);
-            }
             self.perform(action, window, cx);
             cx.stop_propagation();
         } else {
@@ -589,11 +588,6 @@ impl Viewer {
                         )
                 )
             })
-            .children(self.input_error.as_ref().map(|message| {
-                div().absolute().bottom_4().left_8().right_8().p_3().text_center()
-                    .text_size(px(12.)).text_color(rgb(0xffd491)).bg(rgba(0x1e1e20eb))
-                    .rounded(px(12.)).child(message.clone())
-            }))
     }
 
     fn mini_button(
@@ -623,6 +617,14 @@ impl Viewer {
             .size(px(34.))
             .hover(|style| style.bg(rgba(0xffffff20)))
             .active(|style| style.bg(rgba(0xffffff30)))
+            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                if *hovered {
+                    view.hover_hint = Some(label);
+                } else if view.hover_hint == Some(label) {
+                    view.hover_hint = None;
+                }
+                cx.notify();
+            }))
             .child(glyph);
         if matches!(action, MirrorAction::Settings) {
             button = button
@@ -636,12 +638,9 @@ impl Viewer {
                 }
             }));
         }
-        ui::with_tooltip(
-            ui::activate(button, move |window, cx| {
-                let _ = view.update(cx, |view, cx| view.perform(action, window, cx));
-            }),
-            label,
-        )
+        ui::activate(button, move |window, cx| {
+            let _ = view.update(cx, |view, cx| view.perform(action, window, cx));
+        })
     }
 
     fn toolbar(&self, cx: &Context<Self>) -> Div {
@@ -652,8 +651,7 @@ impl Viewer {
             .flex()
             .items_center()
             .justify_center()
-            .h(px(TOOLBAR_HEIGHT + OUTER_MARGIN))
-            .pb(px(OUTER_MARGIN))
+            .h(px(TOOLBAR_HEIGHT))
             .child(
                 div()
                     .flex()
@@ -710,6 +708,65 @@ impl Viewer {
                     )),
             )
     }
+
+    fn footer(&self, window: &Window, cx: &Context<Self>) -> Div {
+        div()
+            .w_full()
+            .flex_none()
+            .child(self.toolbar(cx))
+            .child(
+                div()
+                    .h(px(HINT_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(self.hover_hint.map(|hint| {
+                        div()
+                            .px_2()
+                            .rounded_full()
+                            .bg(rgb(DARK.ground))
+                            .text_size(px(11.))
+                            .line_height(px(16.))
+                            .child(hint)
+                    })),
+            )
+            .when(self.settings_open || self.input_error.is_some(), |footer| {
+                footer.child(
+                    div()
+                        .id("mirror-details")
+                        .max_h(window.viewport_size().height * 0.42)
+                        .overflow_y_scroll()
+                        .px_3()
+                        .pb_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_2()
+                                .when(self.settings_open, |details| {
+                                    details.child(ui::settings_panel(&DARK, cx).with_animation(
+                                        "settings-fade",
+                                        Animation::new(Duration::from_millis(200)),
+                                        |panel, progress| panel.opacity(progress),
+                                    ))
+                                })
+                                .children(self.input_error.as_ref().map(|message| {
+                                    div()
+                                        .w(px(300.))
+                                        .max_w_full()
+                                        .p_3()
+                                        .text_center()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(0xffd491))
+                                        .bg(rgb(DARK.ground))
+                                        .rounded(px(12.))
+                                        .child(message.clone())
+                                })),
+                        ),
+                )
+            })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -724,7 +781,7 @@ enum MirrorAction {
 }
 
 impl Render for Viewer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .relative()
@@ -734,7 +791,7 @@ impl Render for Viewer {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .child(self.stage(cx))
-            .child(self.toolbar(cx))
+            .child(self.footer(window, cx))
             .child(
                 div()
                     .id("drag")
@@ -747,67 +804,9 @@ impl Render for Viewer {
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {
                         cx.stop_propagation();
                         window.start_window_move();
-                    })
-                    .tooltip({
-                        let name = self.device_name.clone();
-                        move |_, cx| cx.new(|_| DragHint(name.clone())).into()
                     }),
             )
             .children(resize_handles())
-            .when(self.settings_open, |root| {
-                root.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .bottom(px(TOOLBAR_HEIGHT + OUTER_MARGIN))
-                        .occlude()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|view, _, window, cx| {
-                                cx.stop_propagation();
-                                view.close_settings(window, cx);
-                            }),
-                        )
-                        .on_scroll_wheel(cx.listener(|view, _, window, cx| {
-                            cx.stop_propagation();
-                            view.close_settings(window, cx);
-                        })),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left_3()
-                        .right_3()
-                        .bottom(px(TOOLBAR_HEIGHT + OUTER_MARGIN + 10.))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .occlude()
-                                .child(ui::settings_panel(&DARK, cx))
-                                .with_animation(
-                                    "settings-fade",
-                                    Animation::new(Duration::from_millis(200)),
-                                    |panel, progress| panel.opacity(progress),
-                                ),
-                        ),
-                )
-            })
-    }
-}
-
-struct DragHint(SharedString);
-
-impl Render for DragHint {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgb(DARK.ground))
-            .text_color(rgb(DARK.ink))
-            .text_size(px(11.))
-            .child(self.0.clone())
     }
 }
 
@@ -861,7 +860,7 @@ fn horizontal_chrome(tablet: bool) -> f32 {
 }
 
 fn vertical_chrome(tablet: bool) -> f32 {
-    horizontal_chrome(tablet) + OUTER_MARGIN + TOOLBAR_HEIGHT
+    horizontal_chrome(tablet) + TOOLBAR_HEIGHT + HINT_HEIGHT
 }
 
 fn window_size(

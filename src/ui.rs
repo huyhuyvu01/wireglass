@@ -331,8 +331,7 @@ fn setting_row(
                         .child(description),
                 ),
         )
-        .child(with_tooltip(
-            activate(toggle, move |_, cx| Preferences::toggle(cx, setting)),
-            title,
-        ))
+        .child(activate(toggle, move |_, cx| {
+            Preferences::toggle(cx, setting)
+        }))
 }
