@@ -117,6 +117,11 @@ pub enum Command {
     Home {
         session: u32,
     },
+    AppSwitcher {
+        session: u32,
+        start: (u16, u16),
+        end: (u16, u16),
+    },
     Rotate {
         session: u32,
         direction: &'static str,

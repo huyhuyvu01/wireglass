@@ -409,6 +409,21 @@ impl Viewer {
         });
     }
 
+    fn open_app_switcher(&mut self) {
+        if self.demo || !self.ready || self.rotation_pending {
+            return;
+        }
+        if let Some(screen) = self.screen.get() {
+            self.cancel_contact();
+            let [start, end] = screen.app_switcher_swipe();
+            self.send(Command::AppSwitcher {
+                session: self.session,
+                start,
+                end,
+            });
+        }
+    }
+
     fn queue_zoom(&mut self, event: &ScrollWheelEvent, window: &Window, cx: &mut Context<Self>) {
         if !cx.global::<Preferences>().settings.wheel_zoom
             || self.demo
@@ -505,6 +520,7 @@ impl Viewer {
                 "b" => MirrorAction::Back,
                 "h" => MirrorAction::Home,
                 "f" => MirrorAction::Forward,
+                "m" => MirrorAction::AppSwitcher,
                 "left" => MirrorAction::RotateLeft,
                 "right" => MirrorAction::RotateRight,
                 "d" => MirrorAction::Disconnect,
@@ -522,6 +538,7 @@ impl Viewer {
             MirrorAction::Back => self.navigate(Edge::Left, None),
             MirrorAction::Home => self.navigate(Edge::Bottom, None),
             MirrorAction::Forward => self.navigate(Edge::Right, None),
+            MirrorAction::AppSwitcher => self.open_app_switcher(),
             MirrorAction::RotateLeft => self.rotate("left"),
             MirrorAction::RotateRight => self.rotate("right"),
             MirrorAction::Settings => self.toggle_settings(cx),
@@ -679,10 +696,10 @@ impl Viewer {
                         cx,
                     ))
                     .child(self.mini_button(
-                        MirrorAction::Forward,
-                        "forward",
-                        "Forward · Ctrl+Shift+F",
-                        navigate,
+                        MirrorAction::AppSwitcher,
+                        "app-switcher",
+                        "App Switcher · Ctrl+Shift+M",
+                        navigate && !self.rotation_pending,
                         cx,
                     ))
                     .child(self.mini_button(
@@ -798,6 +815,7 @@ enum MirrorAction {
     Back,
     Home,
     Forward,
+    AppSwitcher,
     RotateLeft,
     RotateRight,
     Settings,

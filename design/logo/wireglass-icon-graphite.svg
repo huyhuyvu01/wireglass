@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3A3B40"/>
+      <stop offset="1" stop-color="#121215"/>
+    </linearGradient>
+    <radialGradient id="bloom" cx=".5" cy=".5" r=".45">
+      <stop offset="0" stop-color="#0A84FF" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#0A84FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6FB8FF" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#0A84FF" stop-opacity=".18"/>
+    </linearGradient>
+    <clipPath id="squircle"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#bloom)"/>
+    <rect x="376" y="204" width="272" height="580" rx="68" fill="url(#glass)"/>
+    <rect x="479" y="244" width="66" height="18" rx="9" fill="#fff" fill-opacity=".92"/>
+    <path d="M40 904 C236 904 318 784 444 784 H580 A68 68 0 0 0 648 716 V272 A68 68 0 0 0 580 204 H444 A68 68 0 0 0 376 272 V672" fill="none" stroke="#F2F2F4" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="1"/>
+</svg>

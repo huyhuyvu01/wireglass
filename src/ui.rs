@@ -1,12 +1,16 @@
 use crate::settings::Settings;
 use gpui::{
-    App, AssetSource, Div, ElementId, FontWeight, Global, Hsla, KeyDownEvent, Render, SharedString,
-    Stateful, Svg, Window, WindowAppearance, div, linear_color_stop, linear_gradient, prelude::*,
-    px, rgb, rgba, svg,
+    App, AssetSource, Div, ElementId, FontWeight, Global, Hsla, KeyDownEvent, Render, RenderImage,
+    SharedString, Stateful, Svg, Window, WindowAppearance, div, img, linear_color_stop,
+    linear_gradient, prelude::*, px, rgb, svg,
 };
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    sync::{Arc, OnceLock},
+};
 
 pub struct Palette {
+    logo: &'static AppLogo,
     pub ground: u32,
     pub surface: u32,
     pub ink: u32,
@@ -29,7 +33,23 @@ impl Palette {
     }
 }
 
+struct AppLogo {
+    svg: &'static [u8],
+    image: OnceLock<Option<Arc<RenderImage>>>,
+}
+
+static BLUE_LOGO: AppLogo = AppLogo {
+    svg: include_bytes!("../design/logo/wireglass-icon.svg"),
+    image: OnceLock::new(),
+};
+
+static GRAPHITE_LOGO: AppLogo = AppLogo {
+    svg: include_bytes!("../design/logo/wireglass-icon-graphite.svg"),
+    image: OnceLock::new(),
+};
+
 const LIGHT: Palette = Palette {
+    logo: &BLUE_LOGO,
     ground: 0xf5f5f7,
     surface: 0xffffff,
     ink: 0x1d1d1f,
@@ -44,6 +64,7 @@ const LIGHT: Palette = Palette {
 };
 
 pub const DARK: Palette = Palette {
+    logo: &GRAPHITE_LOGO,
     ground: 0x1e1e20,
     surface: 0x2c2c2e,
     ink: 0xf5f5f7,
@@ -109,8 +130,10 @@ impl AssetSource for Icons {
         // These strokes are rendered by GPUI as a tintable mask.
         let shape = match path {
             "back" => r#"<path d="M19 12H5m7-7-7 7 7 7"/>"#,
-            "forward" => r#"<path d="M5 12h14m-7-7 7 7-7 7"/>"#,
             "home" => r#"<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm6 11v-7h6v7"/>"#,
+            "app-switcher" => {
+                r#"<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/>"#
+            }
             "rotate" => r#"<path d="M21 3v6h-6m6 0a9 9 0 1 0 .1 5"/>"#,
             "settings" => {
                 r#"<path d="m10 3-.5 2.4-1.7 1-2.3-.7-2 3.5 1.8 1.7v2.2l-1.8 1.7 2 3.5 2.3-.7 1.7 1 .5 2.4h4l.5-2.4 1.7-1 2.3.7 2-3.5-1.8-1.7v-2.2l1.8-1.7-2-3.5-2.3.7-1.7-1L14 3z"/><circle cx="12" cy="12" r="3"/>"#
@@ -145,34 +168,23 @@ pub fn icon(name: &'static str, size: f32, color: impl Into<Hsla>) -> Svg {
         .text_color(color)
 }
 
-pub fn app_icon() -> Div {
+pub fn app_icon(theme: &Palette, cx: &App) -> Div {
+    let logo = theme.logo.image.get_or_init(|| {
+        cx.svg_renderer()
+            .render_single_frame(theme.logo.svg, 0.125, true)
+            .inspect_err(|error| eprintln!("Could not render the Wireglass logo: {error}"))
+            .ok()
+    });
     div()
-        .relative()
         .size(px(64.))
         .flex_none()
-        .rounded(px(14.))
-        .bg(gradient(0x50aaff, 0x0059d6))
-        .shadow_md()
-        .child(
-            div()
-                .absolute()
-                .left(px(13.))
-                .top(px(15.))
-                .w(px(19.))
-                .h(px(34.))
-                .rounded(px(4.5))
-                .bg(rgba(0xffffff52)),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(29.))
-                .top(px(15.))
-                .w(px(20.))
-                .h(px(34.))
-                .rounded(px(4.5))
-                .border_2()
-                .border_color(rgb(0xffffff)),
+        .flex()
+        .items_center()
+        .justify_center()
+        // The export includes transparent padding around its 64px visible mark.
+        .children(
+            logo.iter()
+                .map(|image| img(image.clone()).size(px(80.)).flex_none()),
         )
 }
 

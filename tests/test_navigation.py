@@ -1,5 +1,6 @@
-"""Check Home and Back command delivery without a connected device."""
+"""Check navigation and touch command delivery without a connected device."""
 
+import asyncio
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -43,6 +44,43 @@ class NavigationTest(unittest.IsolatedAsyncioTestCase):
                 "type": "swipe", "session": 1, "start": [393, -1], "end": [32768, 32000],
             })
         self.mirror.hid.send_touchscreen.assert_not_awaited()
+
+    async def test_app_switcher_holds_at_the_center_before_releasing(self):
+        reports = self.mirror.hid.send_touchscreen.await_args_list
+
+        async def sleep(seconds):
+            if seconds == usb.APP_SWITCHER_HOLD_SECONDS:
+                self.assertEqual(len(reports), 13)
+                self.assertEqual(reports[-1], call(
+                    usb.TOUCHSCREEN_STATE_CONTACT, 32768, 32768, service_id=257,
+                ))
+
+        with patch.object(asyncio, "sleep", side_effect=sleep) as pause:
+            await self.backend.command({
+                "type": "app_switcher", "session": 1, "start": [197, 32768], "end": [32768, 32768],
+            })
+
+        self.assertIn(call(usb.APP_SWITCHER_HOLD_SECONDS), pause.await_args_list)
+        self.assertEqual(reports[0], call(usb.TOUCHSCREEN_STATE_CONTACT, 197, 32768, service_id=257))
+        self.assertEqual(reports[-2], call(usb.TOUCHSCREEN_STATE_CONTACT, 32768, 32768, service_id=257))
+        self.assertEqual(reports[-1], call(usb.TOUCHSCREEN_STATE_RELEASE, 32768, 32768, service_id=257))
+        self.assertIsNone(self.mirror.contact)
+
+    async def test_cancelling_app_switcher_during_the_hold_releases_contact(self):
+        async def sleep(seconds):
+            if seconds == usb.APP_SWITCHER_HOLD_SECONDS:
+                raise asyncio.CancelledError
+
+        with patch.object(asyncio, "sleep", side_effect=sleep):
+            with self.assertRaises(asyncio.CancelledError):
+                await self.backend.command({
+                    "type": "app_switcher", "session": 1, "start": [32768, 65338], "end": [32768, 32768],
+                })
+
+        self.mirror.hid.send_touchscreen.assert_awaited_with(
+            usb.TOUCHSCREEN_STATE_RELEASE, 32768, 32768, service_id=257,
+        )
+        self.assertIsNone(self.mirror.contact)
 
     async def test_home_presses_and_releases_the_system_button(self):
         service_name = usb.IndigoHIDService.SERVICE_NAME

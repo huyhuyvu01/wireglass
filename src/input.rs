@@ -64,6 +64,13 @@ impl Screen {
         ]
     }
 
+    pub fn app_switcher_swipe(self) -> TouchPath {
+        [
+            hid_point(0.5, 0.997, self.rotation),
+            hid_point(0.5, 0.5, self.rotation),
+        ]
+    }
+
     pub fn pinch(self, position: Point<Pixels>, steps: f32) -> [TouchPath; 2] {
         let (x, y) = self.offset(position);
         let width = f32::from(self.bounds.size.width);
@@ -199,6 +206,21 @@ mod tests {
             assert_eq!(
                 screen(550., 250., rotation).navigation_swipe(Edge::Left, None),
                 expected
+            );
+        }
+    }
+
+    #[test]
+    fn app_switcher_swipes_from_the_visual_bottom_in_each_orientation() {
+        for (rotation, start) in [
+            (0, (32768, 65338)),
+            (90, (65338, 32768)),
+            (180, (32768, 197)),
+            (-90, (197, 32768)),
+        ] {
+            assert_eq!(
+                screen(550., 250., rotation).app_switcher_swipe(),
+                [start, (32768, 32768)],
             );
         }
     }

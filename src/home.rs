@@ -617,7 +617,7 @@ impl Render for Home {
                     .px(px(40.)).pt(px(14.)).pb_4()
                     .child(
                         div().flex().flex_col().items_center().text_center()
-                            .child(ui::app_icon())
+                            .child(ui::app_icon(theme, cx))
                             .child(div().mt(px(13.)).text_size(px(20.)).line_height(px(24.)).font_weight(FontWeight::BOLD).child("Mirror your iPhone or iPad"))
                             .child(div().mt(px(6.)).text_size(px(13.)).line_height(px(19.)).text_color(rgb(theme.muted))
                                 .child("Its screen opens in its own window. Click and drag on it like a finger."))

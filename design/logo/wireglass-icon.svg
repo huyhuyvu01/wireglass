@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4AA6FF"/>
+      <stop offset=".55" stop-color="#0A6CFF"/>
+      <stop offset="1" stop-color="#0038C7"/>
+    </linearGradient>
+    <radialGradient id="bloom" cx=".28" cy=".18" r=".75">
+      <stop offset="0" stop-color="#fff" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".42"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".06"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="squircle"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <clipPath id="screen"><rect x="376" y="204" width="272" height="580" rx="68"/></clipPath>
+    <filter id="lift" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#001A66" flood-opacity=".35"/>
+    </filter>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#bloom)"/>
+    <g filter="url(#lift)">
+      <rect x="376" y="204" width="272" height="580" rx="68" fill="url(#glass)"/>
+      <g clip-path="url(#screen)"><path d="M290 650 L710 230 L780 300 L360 720 Z" fill="url(#sheen)"/></g>
+      <rect x="479" y="244" width="66" height="18" rx="9" fill="#fff" fill-opacity=".92"/>
+      <path d="M40 904 C236 904 318 784 444 784 H580 A68 68 0 0 0 648 716 V272 A68 68 0 0 0 580 204 H444 A68 68 0 0 0 376 272 V672" fill="none" stroke="#fff" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1"/>
+</svg>

@@ -8,6 +8,7 @@ import sys
 from wire import read_message, write_message
 
 log = logging.getLogger(__name__)
+INPUT_COMMANDS = {"touch", "rotate", "swipe", "pinch", "home", "app_switcher"}
 
 
 async def run(source, target, demo, device=None):
@@ -29,14 +30,14 @@ async def run(source, target, demo, device=None):
             try:
                 if payload or type(session) is not int or not 0 < session <= 0xFFFFFFFF:
                     raise ValueError("expected a positive session ID and an empty command payload")
-                if op not in ("start", "stop", "touch", "rotate", "swipe", "pinch", "home"):
+                if not isinstance(op, str) or (op not in ("start", "stop") and op not in INPUT_COMMANDS):
                     raise ValueError("unknown command")
                 await backend.command(header)
             except (KeyError, TypeError, ValueError) as exc:
                 await send("error", session=session, stage="protocol", code="bad_command", message=str(exc))
             except Exception as exc:
                 await send("error", session=session,
-                           stage="input" if op in ("touch", "rotate", "swipe", "pinch", "home") else "setup",
+                           stage="input" if op in INPUT_COMMANDS else "setup",
                            code=getattr(exc, "code", "device_request_failed"),
                            message=str(exc) or type(exc).__name__)
 

@@ -37,6 +37,7 @@ CONSUMER_PAGE = 0x0C
 # Apple Accessory Design Guidelines, table 14-3.
 BRIGHTNESS_DOWN = 0x70
 DIM_HOLD_SECONDS = 4
+APP_SWITCHER_HOLD_SECONDS = 0.4
 
 
 class SetupError(Exception):
@@ -236,7 +237,7 @@ class Mirror:
             )
         self.contact = None if release else (x, y, started)
 
-    async def swipe(self, start, end):
+    async def swipe(self, start, end, *, hold=0):
         x1, y1 = start
         x2, y2 = end
         steps = 12
@@ -247,6 +248,9 @@ class Mirror:
                 fraction = step / steps
                 await self.touch("move", round(x1 + fraction * (x2 - x1)),
                                  round(y1 + fraction * (y2 - y1)))
+            if hold:
+                await asyncio.sleep(hold)
+                await self.touch("move", x2, y2)
             await self.touch("up", x2, y2)
         finally:
             if self.contact is not None:
@@ -488,6 +492,9 @@ class UsbBackend:
             await self.mirror.touch(header["phase"], *touch_point((header["x"], header["y"])))
         elif op == "swipe":
             await self.mirror.swipe(touch_point(header["start"]), touch_point(header["end"]))
+        elif op == "app_switcher":
+            await self.mirror.swipe(touch_point(header["start"]), touch_point(header["end"]),
+                                    hold=APP_SWITCHER_HOLD_SECONDS)
         elif op == "pinch":
             await self.mirror.pinch(pinch_paths(header["fingers"]))
         elif op == "home":
