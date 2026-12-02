@@ -73,10 +73,7 @@ def pinch_paths(fingers):
 
 
 async def usb_devices():
-    try:
-        return await asyncio.wait_for(usbmux.select_devices_by_connection_type("USB"), 3)
-    except (OSError, TimeoutError, usbmux.MuxException):
-        return []
+    return await asyncio.wait_for(usbmux.select_devices_by_connection_type("USB"), 3)
 
 
 async def describe(device):
@@ -356,8 +353,9 @@ async def provision(rsd):
 
 
 class UsbBackend:
-    def __init__(self, send):
+    def __init__(self, send, device=None):
         self.send = send
+        self.device = device
         self.session = None
         self.session_id = None
         self.mirror = None
@@ -368,19 +366,26 @@ class UsbBackend:
         last = None
         known = {}
         while True:
-            devices = await usb_devices()
-            connected = {device.serial for device in devices}
+            service_error = None
+            try:
+                devices = await usb_devices()
+            except (OSError, TimeoutError, usbmux.MuxException):
+                devices = []
+                service_error = "The Apple USB service is unavailable."
+            connected = {device.serial for device in devices
+                         if self.device is None or device.serial == self.device}
             if connected != self.connected:
                 self.connected = connected
                 self.usb_changed.set()
-            known = {key: value for key, value in known.items() if key in connected}
-            for device in devices:
-                if device.serial not in known or not known[device.serial].get("trusted"):
-                    known[device.serial] = await describe(device)
-            visible = [known[key] for key in sorted(known)]
-            if visible != last:
-                await self.send("devices", devices=visible)
-                last = visible
+            if self.device is None:
+                known = {key: value for key, value in known.items() if key in connected}
+                for device in devices:
+                    if device.serial not in known or not known[device.serial].get("trusted"):
+                        known[device.serial] = await describe(device)
+                visible = [known[key] for key in sorted(known)]
+                if (visible, service_error) != last:
+                    await self.send("devices", devices=visible, service_error=service_error)
+                    last = (visible, service_error)
             await asyncio.sleep(1)
 
     async def stop(self):
@@ -461,7 +466,10 @@ class UsbBackend:
         session = header["session"]
         if op == "start":
             serial = header["device"]
-            if not isinstance(serial, str) or serial not in self.connected:
+            if not isinstance(serial, str):
+                raise ValueError("expected a USB device identifier")
+            allowed = serial == self.device if self.device is not None else serial in self.connected
+            if not allowed:
                 raise SetupError("device_unavailable", "Select a connected USB device.")
             dim_on_connect = header.get("dim_on_connect", False)
             if type(dim_on_connect) is not bool:

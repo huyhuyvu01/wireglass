@@ -1,7 +1,9 @@
 mod backend;
+mod home;
 mod input;
 mod protocol;
 mod settings;
+mod ui;
 mod viewer;
 
 use anyhow::{Result, bail};
@@ -24,29 +26,32 @@ fn main() -> Result<()> {
         }
     }
 
-    Application::new().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1040.), px(760.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(620.), px(440.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Wireglass".into()),
+    Application::new()
+        .with_assets(ui::Icons)
+        .run(move |cx: &mut App| {
+            cx.set_global(ui::Preferences::load());
+            let bounds = Bounds::centered(None, size(px(600.), px(420.)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(500.), px(380.))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Wireglass".into()),
+                        ..Default::default()
+                    }),
+                    app_id: Some("io.wireglass.desktop".into()),
                     ..Default::default()
-                }),
-                app_id: Some("io.wireglass.desktop".into()),
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| viewer::Viewer::new(demo, trace, window, cx)),
-        )
-        .expect("opening the Wireglass window");
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        cx.activate(true);
-    });
+                },
+                |window, cx| cx.new(|cx| home::Home::new(demo, trace, window, cx)),
+            )
+            .expect("opening the Wireglass window");
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
     Ok(())
 }

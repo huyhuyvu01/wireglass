@@ -12,10 +12,10 @@ Every header is an object with integer `v: 1` and a string `type`. The header li
 
 | Type | Fields and behavior |
 | --- | --- |
-| `start` | `session` is a nonzero unsigned 32-bit number chosen by the parent. `device` is an ID from the current device list. Optional boolean `dim_on_connect` defaults to false and requests minimum device brightness at each live USB connection in this session. Replaces any previous session. |
+| `start` | `session` is a nonzero unsigned 32-bit number chosen by the parent. `device` is an ID from the current device list or the worker's configured `--device` ID. Optional boolean `dim_on_connect` defaults to false and requests minimum device brightness at each live USB connection in this session. Replaces the previous session in the same worker. |
 | `stop` | `session` stops the selected session and its reconnect attempts. |
 | `touch` | `session`, `phase` (`down`, `move`, `up`, `cancel`), and integer `x` and `y` in 0…65535 in the unrotated frame's coordinate space. The app inverts the displayed rotation and maps only the fitted image rectangle. One contact is supported. |
-| `swipe` | `session`, plus `start` and `end` coordinate pairs `[x, y]` in the same space as `touch`. Performs a paced single-contact swipe and releases it. The viewer uses this for Back in apps that support the left-edge gesture. |
+| `swipe` | `session`, plus `start` and `end` coordinate pairs `[x, y]` in the same space as `touch`. Performs a paced single-contact swipe and releases it. The viewer uses this for Back and Forward in apps that support the corresponding edge gestures. |
 | `pinch` | `session` and `fingers` containing two paths, each `[[start_x, start_y], [end_x, end_y]]` in the same space as `touch`. Moves the two contacts together and releases both. |
 | `home` | `session`. Requests the system Home action through the device's button service. |
 | `rotate` | `session`, `direction` (`left` or `right`). Requests a device rotation. Observe the resulting display updates to determine what was applied. |
@@ -25,7 +25,7 @@ Every header is an object with integer `v: 1` and a string `type`. The header li
 | Type | Fields and behavior |
 | --- | --- |
 | `hello` | First event. `backend` identifies the implementation. |
-| `devices` | A full snapshot of `devices`; each entry has `id`, `name`, `transport` and optional `product`, `os_version`, `os_build`, `trusted`. Live transport is `usb`. |
+| `devices` | A discovery worker sends the full `devices` snapshot and optional `service_error`. Each device has `id`, `name`, `transport` and optional `product`, `os_version`, `os_build`, `trusted`. Live transport is `usb`. A USB worker launched with `--device` monitors only that device and does not send snapshots. |
 | `state` | `session`, `state`, optional `message` and `codec_profile`. States are `connecting`, `trust_required`, `developer_mode_required`, `preparing_image`, `live`, `waiting_usb`, `stopped`. A new `connecting` resets the decoder even if the session ID stayed the same after reconnect. |
 | `rotation` | `session`, clockwise `degrees`, and native display `width` and `height`. An unknown dimension is zero. Emitted when geometry first becomes known or changes. |
 | `video` | `session`, `codec` (`hevc` or `h264`), `codec_profile`, `format` (`annex_b`), `keyframe`, `rtp_timestamp`, `received_us`, `rotation`, `display_width`, `display_height`. Payload contains one compressed access unit. |

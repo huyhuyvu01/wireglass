@@ -49,7 +49,7 @@ pub struct Backend {
 }
 
 impl Backend {
-    pub fn launch(demo: bool, trace: bool) -> Result<Self> {
+    pub fn launch(demo: bool, trace: bool, device: Option<&str>) -> Result<Self> {
         let root = std::env::var_os("WIREGLASS_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
@@ -66,6 +66,9 @@ impl Backend {
         let mut process = child_process(&python, &script);
         if demo {
             process.arg("--demo");
+        }
+        if let Some(device) = device {
+            process.arg(format!("--device={device}"));
         }
         let mut child = process.spawn().with_context(|| {
             format!(
@@ -180,23 +183,26 @@ fn read_backend(
             continue;
         }
         ensure!(payload.is_empty(), "unexpected payload on a control event");
-        let reset = matches!(event, Event::State {
-            state: State::Connecting | State::WaitingUsb | State::Stopped,
-            ..
-        } | Event::Error { .. } if !matches!(&event, Event::Error { stage, .. } if stage == "input"));
+        let reset = matches!(
+            event,
+            Event::State {
+                state: State::Connecting | State::WaitingUsb | State::Stopped,
+                ..
+            }
+        ) || matches!(&event, Event::Error { stage, .. } if stage == "setup" || stage == "backend");
         if reset {
             epoch += 1;
             first_picture = true;
         }
         if trace {
             match &event {
-                Event::Devices { devices } => eprintln!("USB devices: {}", devices.len()),
+                Event::Devices { devices, .. } => eprintln!("USB devices: {}", devices.len()),
                 _ => eprintln!("{event:?}"),
             }
         }
         let terminal_error = matches!(&event, Event::Error { stage, .. } if stage == "backend");
         mailbox.update(|pending| {
-            if reset {
+            if reset || matches!(event, Event::Rotation { .. }) {
                 pending.latest = None;
             }
             pending.events.push(event);

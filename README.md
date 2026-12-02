@@ -1,10 +1,10 @@
 # Wireglass
 
-Wireglass is a desktop viewer for mirroring and controlling a trusted iPhone or iPad over USB on iOS/iPadOS 27.x. Pick a device, click **Connect**, then click or drag directly on its screen. The viewer follows device rotation and fits the screen as the window is resized. The **Rotate left** and **Rotate right** buttons request a device rotation. The foreground iOS app determines which orientations it supports. If the cable is unplugged, Wireglass waits for the selected device and reconnects in the same window.
+Wireglass mirrors and controls trusted iPhones and iPads over USB on iOS/iPadOS 27.x. Click **Connect** beside a device to open a frameless mirror, then click or drag directly on its screen. Each device has its own window. **Show Window** brings its mirror forward. The mirror follows device rotation and fits the screen as the window is resized. Click **Rotate** to turn right or right-click it to turn left. The foreground app determines which orientations it supports. If a cable is unplugged, that mirror keeps a blurred copy of its last frame and resumes in the same window when the device returns.
 
 The [hardware run](HARDWARE.md) covers an iPhone on Ubuntu. Windows and iPad hardware verification are pending.
 
-Start a short upward drag at or just below the bottom of the mirrored screen to go Home. For Back, drag right from at or just outside the left edge. Small marks show where to start, and the viewer also has **Home** and **Back** buttons. Back uses the foreground app's left-edge gesture and needs an app or view that supports it.
+Start a short upward drag at or just below the bottom of the mirrored screen to go Home. For Back, drag right from at or just outside the left edge. The floating toolbar also offers **Back**, **Home**, and **Forward**. Back and Forward use the foreground app's edge gestures and require support from that app. With the mirror focused, press **Ctrl+Shift+B**, **H**, or **F** for those actions, **Ctrl+Shift+Left** or **Right** to rotate, and **Ctrl+Shift+D** to disconnect.
 
 In **Settings**, enable **Mouse wheel zoom** to send two-finger gestures over the mirrored screen. Scroll up to zoom in and down to zoom out in games and apps that support pinch gestures. The setting starts off and saves across launches.
 
@@ -45,7 +45,7 @@ If the device picker stays empty, run `Get-Service 'Apple Mobile Device Service'
 
 ## Trust and Developer Mode
 
-1. In Wireglass, select the device and click **Connect**. If the iPhone or iPad asks **Trust This Computer?**, tap **Trust** and enter the passcode on the device. Click **Connect** again after the prompt clears.
+1. In Wireglass, click **Connect** or **Check Again** beside the device. If the iPhone or iPad asks **Trust This Computer?**, tap **Trust** and enter the passcode on the device. Click **Check Again** if Wireglass still shows the Trust step.
 2. If prompted for Developer Mode, open **Settings → Privacy & Security → Developer Mode** on the device. Turn it on, restart, confirm **Turn On** and enter the passcode. Reconnect in Wireglass. [Apple Developer Mode instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
 3. If the developer services are missing, Wireglass attempts Apple's personalized developer image installation through pymobiledevice3 and rediscovers the services. This step uses Internet access to download the image and obtain Apple's signing ticket. If an image is already present and the services are still missing, see the upstream DDI instructions before changing the installed image. [Upstream mirroring and DDI setup](https://github.com/doronz88/pymobiledevice3/blob/master/docs/guides/screen-mirroring.md)
 4. If mirroring is blocked while the device camera or another mirroring session is active, close it and retry.
@@ -75,6 +75,6 @@ For each new host or device:
 
 GPUI is pinned to Zed revision `3ade1a5003156da47abd0452232c0842e2be4411`. Build with `--locked` to use the tested Cargo lockfile. The local Ubuntu run used Rust 1.100.1 and Python 3.12.3. The Rust app reads a [versioned stdio protocol](PROTOCOL.md), schedules decoding on a worker, and gives GPUI only the newest decoded frame. The worker uses PyAV and Pillow for decoding, scaling and rotating pixels.
 
-The Python prototype uses the host Apple USB service and pymobiledevice3's in-process CoreDeviceProxy tunnel. It starts one display stream and one single-contact touch session. The backend Python executable defaults to the repository's `.venv`. Set `WIREGLASS_PYTHON` to an alternate interpreter or `WIREGLASS_ROOT` to point a moved binary at the source directory containing `sidecar/` and `fixtures/`.
+The Python backend uses the host Apple USB service and pymobiledevice3's in-process CoreDeviceProxy tunnel. The home window runs discovery, and each mirror uses a device-scoped backend and decoder. The backend Python executable defaults to the repository's `.venv`. Set `WIREGLASS_PYTHON` to an alternate interpreter or `WIREGLASS_ROOT` to point a moved binary at the source directory containing `sidecar/` and `fixtures/`.
 
 Release packaging is open. Resolve pymobiledevice3's GPL-3.0 implications and its upstream distribution guidance, Python and decoder bundling, HEVC licensing, Apple driver and developer image distribution terms, and platform signing before shipping installers. The prototype pins pymobiledevice3 because its media subscription hooks are internal to that package. [pymobiledevice3 licensing](https://github.com/doronz88/pymobiledevice3#license-and-credits)

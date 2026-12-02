@@ -5,15 +5,27 @@ use gpui::{Bounds, Pixels, Point, ScrollDelta};
 pub struct Screen {
     pub bounds: Bounds<Pixels>,
     pub rotation: i16,
+    pub corner_radius: Pixels,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
     Bottom,
     Left,
+    Right,
 }
 
 impl Screen {
+    pub fn contains(self, position: Point<Pixels>) -> bool {
+        if !self.bounds.contains(&position) {
+            return false;
+        }
+        let inner = self.bounds.inset(self.corner_radius);
+        let dx = position.x - position.x.clamp(inner.left(), inner.right());
+        let dy = position.y - position.y.clamp(inner.top(), inner.bottom());
+        f32::from(dx).hypot(f32::from(dy)) <= f32::from(self.corner_radius)
+    }
+
     pub fn edge(self, position: Point<Pixels>) -> Option<Edge> {
         let (x, y) = self.offset(position);
         let w = f32::from(self.bounds.size.width);
@@ -37,15 +49,19 @@ impl Screen {
         )
     }
 
-    pub fn back_swipe(self, start: Option<Point<Pixels>>) -> ((u16, u16), (u16, u16)) {
+    pub fn navigation_swipe(self, edge: Edge, start: Option<Point<Pixels>>) -> TouchPath {
         let y = start.map_or(0.5, |position| {
             (self.offset(position).1 / f32::from(self.bounds.size.height)).clamp(0.1, 0.9)
         });
-        // Start just inside the app's left edge so iOS sees a touch on the screen.
-        (
-            hid_point(0.006, y, self.rotation),
+        // Start just inside the app's edge so iOS sees a touch on the screen.
+        [
+            hid_point(
+                if edge == Edge::Right { 0.994 } else { 0.006 },
+                y,
+                self.rotation,
+            ),
             hid_point(0.50, y, self.rotation),
-        )
+        ]
     }
 
     pub fn pinch(self, position: Point<Pixels>, steps: f32) -> [TouchPath; 2] {
@@ -89,13 +105,14 @@ impl Edge {
         match self {
             Self::Bottom => (-f32::from(delta.y), f32::from(delta.x).abs()),
             Self::Left => (f32::from(delta.x), f32::from(delta.y).abs()),
+            Self::Right => (-f32::from(delta.x), f32::from(delta.y).abs()),
         }
     }
 
     pub fn reached(self, screen: Screen, forward: f32, sideways: f32) -> bool {
         let span = match self {
             Self::Bottom => screen.bounds.size.height,
-            Self::Left => screen.bounds.size.width,
+            Self::Left | Self::Right => screen.bounds.size.width,
         };
         forward >= (f32::from(span) * 0.12).clamp(18., 42.) && forward >= sideways * 1.5
     }
@@ -124,7 +141,17 @@ mod tests {
                 size: size(px(w), px(h)),
             },
             rotation,
+            corner_radius: px(0.),
         }
+    }
+
+    #[test]
+    fn a_rounded_screen_only_accepts_input_on_visible_pixels() {
+        let mut screen = screen(250., 550., 0);
+        screen.corner_radius = px(30.);
+        assert!(!screen.contains(point(px(101.), px(101.))));
+        assert!(screen.contains(point(px(128.), px(101.))));
+        assert!(screen.contains(screen.bounds.center()));
     }
 
     #[test]
@@ -164,13 +191,25 @@ mod tests {
     #[test]
     fn back_swipe_follows_the_visual_edge_after_rotation() {
         for (rotation, expected) in [
-            (0, ((393, 32768), (32768, 32768))),
-            (90, ((32768, 65142), (32768, 32768))),
-            (180, ((65142, 32768), (32768, 32768))),
-            (-90, ((32768, 393), (32768, 32768))),
+            (0, [(393, 32768), (32768, 32768)]),
+            (90, [(32768, 65142), (32768, 32768)]),
+            (180, [(65142, 32768), (32768, 32768)]),
+            (-90, [(32768, 393), (32768, 32768)]),
         ] {
-            assert_eq!(screen(550., 250., rotation).back_swipe(None), expected);
+            assert_eq!(
+                screen(550., 250., rotation).navigation_swipe(Edge::Left, None),
+                expected
+            );
         }
+    }
+
+    #[test]
+    fn forward_swipe_starts_at_the_opposite_edge_after_rotation() {
+        let screen = screen(550., 250., 90);
+        assert_eq!(
+            screen.navigation_swipe(Edge::Right, None),
+            [(32768, 393), (32768, 32768)]
+        );
     }
 
     #[test]

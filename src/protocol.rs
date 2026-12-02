@@ -68,6 +68,15 @@ pub struct Device {
     pub trusted: Option<bool>,
 }
 
+impl Device {
+    pub fn is_tablet(&self) -> bool {
+        self.product
+            .as_deref()
+            .unwrap_or(&self.name)
+            .starts_with("iPad")
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Touch {
@@ -148,6 +157,7 @@ pub enum Event {
     },
     Devices {
         devices: Vec<Device>,
+        service_error: Option<String>,
     },
     State {
         session: u32,

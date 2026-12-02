@@ -1,5 +1,6 @@
 """Local stdio entry point. Protocol diagnostics go to stderr."""
 
+import argparse
 import asyncio
 import logging
 import sys
@@ -9,7 +10,7 @@ from wire import read_message, write_message
 log = logging.getLogger(__name__)
 
 
-async def run(source, target, demo):
+async def run(source, target, demo, device=None):
     output = asyncio.Queue(maxsize=3)
 
     async def send(kind, payload=b"", **fields):
@@ -50,7 +51,7 @@ async def run(source, target, demo):
             write_message(target, {"type": "error", "stage": "backend", "code": "dependency",
                                    "message": f"Install the Python dependencies from requirements.txt. {exc}"})
             return
-        backend = UsbBackend(send)
+        backend = UsbBackend(send, device=device)
 
     await send("hello", backend="demo" if demo else "python")
     transmit = asyncio.create_task(writer())
@@ -72,10 +73,14 @@ async def run(source, target, demo):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--device")
+    options = parser.parse_args()
     binary_stdout = sys.stdout.buffer
     sys.stdout = sys.stderr
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s %(message)s")
     try:
-        asyncio.run(run(sys.stdin.buffer, binary_stdout, "--demo" in sys.argv[1:]))
+        asyncio.run(run(sys.stdin.buffer, binary_stdout, options.demo, options.device))
     except (BrokenPipeError, KeyboardInterrupt):
         pass

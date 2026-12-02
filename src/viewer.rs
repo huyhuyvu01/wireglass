@@ -1,28 +1,30 @@
 use crate::{
-    backend::{Backend, Picture},
+    backend::Picture,
+    home::Home,
     input::{Edge, Screen, wheel_steps},
     protocol::{Command, Device, Event, State, Touch},
-    settings::Settings,
+    ui::{self, DARK, Preferences},
 };
 use gpui::{
-    AnyElement, Bounds, Context, Corners, FontWeight, MouseButton, Pixels, Point, ScrollWheelEvent,
-    Subscription, Window, canvas, div, fill, point, prelude::*, px, rgb, size,
+    Animation, AnimationExt, App, Bounds, BoxShadow, Context, Corners, Div, Entity, FocusHandle,
+    FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    RenderImage, ResizeEdge, ScrollWheelEvent, SharedString, Size, Subscription, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, size,
 };
+use image::{Frame, RgbaImage, imageops};
+use smallvec::smallvec;
 use std::{
     cell::Cell,
     rc::Rc,
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
-const SHELL: u32 = 0x122023;
-const SIDEBAR: u32 = 0x17282b;
-const STAGE: u32 = 0x0d191c;
-const PANEL: u32 = 0x203539;
-const LINE: u32 = 0x30464a;
-const INK: u32 = 0xe4efeb;
-const MUTED: u32 = 0x9bb0ae;
-const ACCENT: u32 = 0xbff28c;
-const AMBER: u32 = 0xf0c77d;
+const OUTER_MARGIN: f32 = 12.;
+const TOOLBAR_HEIGHT: f32 = 40.;
+const MIN_WIDTH: f32 = 256.;
+const MIN_HEIGHT: f32 = 220.;
 
 #[derive(Clone, Copy)]
 enum Contact {
@@ -40,108 +42,129 @@ struct EdgePress {
 }
 
 pub struct Viewer {
-    backend: Option<Backend>,
+    commands: mpsc::Sender<Command>,
     demo: bool,
-    devices: Vec<Device>,
-    selected: Option<String>,
+    device_name: SharedString,
+    tablet: bool,
     session: u32,
-    state: Option<State>,
-    message: Option<String>,
-    input_error: Option<String>,
-    backend_failed: bool,
-    picture: Option<Picture>,
+    state: State,
+    ready: bool,
+    rotation_pending: bool,
     geometry: Option<(i16, u32, u32)>,
+    input_error: Option<String>,
+    picture: Picture,
+    blurred: Option<Arc<RenderImage>>,
     screen: Rc<Cell<Option<Screen>>>,
     contact: Option<Contact>,
-    settings: Settings,
     settings_open: bool,
-    settings_error: bool,
+    focus: FocusHandle,
+    settings_focus: FocusHandle,
     pending_zoom: Option<(Point<Pixels>, f32)>,
     zoom_scheduled: bool,
     _activation: Subscription,
+    _preferences: Subscription,
 }
 
 impl Viewer {
-    pub fn new(demo: bool, trace: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (backend, message) = match Backend::launch(demo, trace) {
-            Ok(backend) => (Some(backend), None),
-            Err(error) => (None, Some(error.to_string())),
-        };
-        if let Some(backend) = &backend {
-            let wake = backend.wake.clone();
-            cx.spawn_in(window, async move |view, cx| {
-                while wake.recv().await.is_ok() {
-                    if view
-                        .update_in(cx, |view, window, cx| view.receive(window, cx))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-        let activation = cx.observe_window_activation(window, |view, window, _| {
-            if !window.is_window_active() {
-                view.cancel_contact();
-            }
-        });
-        Self {
-            backend_failed: backend.is_none(),
-            backend,
-            demo,
-            devices: Vec::new(),
-            selected: None,
-            session: 0,
-            state: None,
-            message,
-            input_error: None,
-            picture: None,
-            geometry: None,
-            screen: Rc::new(Cell::new(None)),
-            contact: None,
-            settings: Settings::load(),
-            settings_open: false,
-            settings_error: false,
-            pending_zoom: None,
-            zoom_scheduled: false,
-            _activation: activation,
+    pub fn window_options(display_size: (u32, u32), tablet: bool, cx: &App) -> WindowOptions {
+        let display = cx.primary_display();
+        let limit = display
+            .as_ref()
+            .map(|display| display.visible_bounds().size);
+        let bounds = Bounds::centered(
+            display.as_ref().map(|display| display.id()),
+            window_size(
+                display_size,
+                tablet,
+                if tablet { 831. } else { 705. },
+                limit,
+            ),
+            cx,
+        );
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
+            titlebar: None,
+            window_decorations: Some(WindowDecorations::Client),
+            window_background: WindowBackgroundAppearance::Transparent,
+            app_id: Some("io.wireglass.desktop".into()),
+            ..Default::default()
         }
     }
 
-    fn receive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(backend) = &self.backend else { return };
-        let updates = backend.drain();
-        for event in updates.events {
-            match event {
-                Event::Hello { backend } => debug_assert!(!backend.is_empty()),
-                Event::Devices { devices } => {
-                    self.devices = devices;
-                    if self.state.is_none() && !self.has_selected() {
-                        self.selected = self.devices.first().map(|device| device.id.clone());
-                    }
-                    if self.demo && self.session == 0 && self.has_selected() {
-                        self.start(cx);
-                    }
+    pub fn new(
+        home: Entity<Home>,
+        device: &Device,
+        commands: mpsc::Sender<Command>,
+        demo: bool,
+        picture: Picture,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let session = picture.session;
+        let serial = device.id.clone();
+        cx.on_release(move |view, cx| {
+            view.cancel_contact();
+            home.update(cx, |home, cx| home.end_session(&serial, session, cx));
+        })
+        .detach();
+        window.set_window_title(&format!("{} — Wireglass", device.name));
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        Self {
+            commands,
+            demo,
+            device_name: device.name.clone().into(),
+            tablet: device.is_tablet(),
+            session,
+            state: State::Live,
+            ready: true,
+            rotation_pending: false,
+            geometry: None,
+            input_error: None,
+            picture,
+            blurred: None,
+            screen: Rc::new(Cell::new(None)),
+            contact: None,
+            settings_open: false,
+            focus,
+            settings_focus: cx.focus_handle(),
+            pending_zoom: None,
+            zoom_scheduled: false,
+            _activation: cx.observe_window_activation(window, |view, window, _| {
+                if !window.is_window_active() {
+                    view.cancel_contact();
                 }
-                Event::State {
-                    session,
-                    state,
-                    message,
-                    codec_profile,
-                } if session == self.session => {
+            }),
+            _preferences: cx.observe_global::<Preferences>(|view, cx| {
+                if !cx.global::<Preferences>().settings.wheel_zoom {
+                    view.pending_zoom = None;
+                }
+                cx.notify();
+            }),
+        }
+    }
+
+    pub fn receive(
+        &mut self,
+        events: Vec<Event>,
+        latest: Option<Picture>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for event in events {
+            match event {
+                Event::State { session, state, .. } if session == self.session => {
+                    self.state = state;
                     if state != State::Live {
-                        self.clear_picture(window);
-                    }
-                    self.state = if state == State::Stopped {
-                        None
-                    } else {
-                        Some(state)
-                    };
-                    self.message = message;
-                    if state == State::Live {
+                        self.ready = false;
+                        self.geometry = None;
+                        self.cancel_contact();
                         self.input_error = None;
-                        debug_assert!(codec_profile.is_some());
+                        self.screen.set(None);
+                        if state == State::WaitingUsb && self.blurred.is_none() {
+                            self.freeze_frame(window, cx);
+                        }
                     }
                 }
                 Event::Rotation {
@@ -150,105 +173,101 @@ impl Viewer {
                     width,
                     height,
                 } if session == self.session => {
-                    let geometry = (degrees, width, height);
-                    if self.geometry != Some(geometry) {
+                    let geometry = Some((degrees, width, height));
+                    if self.geometry != geometry {
+                        self.geometry = geometry;
+                        self.rotation_pending = true;
                         self.cancel_contact();
                         self.screen.set(None);
-                        self.geometry = Some(geometry);
                     }
                 }
                 Event::Error {
                     session,
                     stage,
-                    code,
                     message,
-                } if session.is_none() || session == Some(self.session) => {
-                    if stage == "session_option" {
-                        self.input_error = Some(message);
-                    } else if stage == "input" || stage == "protocol" {
-                        self.input_error = Some(message);
-                        self.cancel_contact();
-                    } else {
-                        self.clear_picture(window);
-                        self.state = None;
-                        self.message = Some(message);
-                        self.backend_failed |= stage == "backend";
-                        // Trust and Developer Mode errors are recoverable through the
-                        // same Connect button after confirmation on the phone.
-                        if code == "trust_required" || code == "developer_mode_required" {
-                            self.input_error = None;
-                        }
-                    }
+                    ..
+                } if session.is_none_or(|session| session == self.session)
+                    && matches!(stage.as_str(), "input" | "protocol" | "session_option") =>
+                {
+                    self.input_error = Some(message);
+                    self.cancel_contact();
                 }
                 _ => {}
             }
         }
-        if let Some(failure) = updates.failure {
-            self.clear_picture(window);
-            self.backend_failed = true;
-            self.state = None;
-            self.message = Some(failure);
-        }
-        if let Some(picture) = updates.latest
-            && picture.session == self.session
-            && self.state == Some(State::Live)
-            && let Some(previous) = self.picture.replace(picture)
+        if let Some(picture) =
+            latest.filter(|picture| picture.session == self.session && self.state == State::Live)
         {
-            let _ = window.drop_image(previous.image);
+            if picture.display_size != self.picture.display_size
+                || picture.rotation != self.picture.rotation
+            {
+                self.cancel_contact();
+                self.screen.set(None);
+                let old = self.picture.display_size;
+                if (old.0 > old.1) != (picture.display_size.0 > picture.display_size.1) {
+                    self.resize_for_rotation(picture.display_size, window, cx);
+                }
+            }
+            self.ready = true;
+            self.rotation_pending = false;
+            let _ = window.drop_image(std::mem::replace(&mut self.picture, picture).image);
+            if let Some(blurred) = self.blurred.take() {
+                let _ = window.drop_image(blurred);
+            }
         }
         cx.notify();
     }
 
-    fn clear_picture(&mut self, window: &mut Window) {
-        self.cancel_contact();
-        self.screen.set(None);
-        if let Some(previous) = self.picture.take() {
-            let _ = window.drop_image(previous.image);
-        }
-        self.geometry = None;
-    }
-
-    fn has_selected(&self) -> bool {
-        self.devices
-            .iter()
-            .any(|device| Some(&device.id) == self.selected.as_ref())
-    }
-
-    fn start(&mut self, cx: &mut Context<Self>) {
-        if !self.has_selected() || self.state.is_some() || self.backend_failed {
-            return;
-        }
-        let Some(device) = self.selected.clone() else {
-            return;
-        };
-        self.session = self.session.wrapping_add(1).max(1);
-        self.state = Some(State::Connecting);
-        self.message = None;
-        self.input_error = None;
-        self.send(Command::Start {
-            session: self.session,
-            device,
-            dim_on_connect: self.settings.dim_on_connect && !self.demo,
+    fn freeze_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let frame = self.picture.image.clone();
+        let frame_id = frame.id;
+        let (width, height) = (self.picture.width, self.picture.height);
+        let blur = cx.background_executor().spawn(async move {
+            let raw = frame.as_bytes(0)?.to_vec();
+            let pixels = RgbaImage::from_raw(width, height, raw)?;
+            let scale = 160. / width.max(height) as f32;
+            let resized = imageops::resize(
+                &pixels,
+                (width as f32 * scale).max(1.) as u32,
+                (height as f32 * scale).max(1.) as u32,
+                imageops::FilterType::Triangle,
+            );
+            let blurred = imageops::blur(&resized, 4.);
+            Some(Arc::new(RenderImage::new(smallvec![Frame::new(blurred)])))
         });
-        cx.notify();
+        cx.spawn_in(window, async move |view, cx| {
+            if let Some(blurred) = blur.await {
+                let _ = view.update_in(cx, |view, _, cx| {
+                    if !view.ready && view.picture.image.id == frame_id && view.blurred.is_none() {
+                        view.blurred = Some(blurred);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
-    fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.clear_picture(window);
-        self.send(Command::Stop {
-            session: self.session,
+    fn resize_for_rotation(&self, display_size: (u32, u32), window: &mut Window, cx: &App) {
+        let old = window.viewport_size();
+        let long_side = (f32::from(old.width) - horizontal_chrome(self.tablet))
+            .max(f32::from(old.height) - vertical_chrome(self.tablet));
+        let limit = window.display(cx).map(|display| {
+            let visible = display.visible_bounds();
+            let bounds = window.bounds();
+            size(
+                visible.right() - bounds.origin.x,
+                visible.bottom() - bounds.origin.y,
+            )
+            .max(&size(px(MIN_WIDTH), px(MIN_HEIGHT)))
         });
-        self.session = self.session.wrapping_add(1).max(1);
-        self.state = None;
-        self.message = None;
-        self.input_error = None;
-        cx.notify();
+        if !window.is_fullscreen() {
+            window.resize(window_size(display_size, self.tablet, long_side, limit));
+        }
     }
 
     fn send(&self, command: Command) {
-        if let Some(backend) = &self.backend {
-            let _ = backend.commands.send(command);
-        }
+        let _ = self.commands.send(command);
     }
 
     fn send_touch(&self, phase: Touch, (x, y): (u16, u16)) {
@@ -276,14 +295,14 @@ impl Viewer {
     }
 
     fn begin_touch(&mut self, position: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
-        if self.demo || self.state != Some(State::Live) {
+        if self.demo || !self.ready {
             return;
         }
         let Some(screen) = self.screen.get() else {
             return;
         };
         self.cancel_contact();
-        let inside = screen.bounds.contains(&position);
+        let inside = screen.contains(position);
         if let Some(edge) = screen.edge(position) {
             let started = Instant::now();
             self.contact = Some(Contact::Edge(EdgePress {
@@ -367,7 +386,7 @@ impl Viewer {
     }
 
     fn navigate(&mut self, edge: Edge, start: Option<Point<Pixels>>) {
-        if self.demo || self.state != Some(State::Live) {
+        if self.demo || !self.ready {
             return;
         }
         let Some(screen) = self.screen.get() else {
@@ -377,8 +396,8 @@ impl Viewer {
         let session = self.session;
         self.send(match edge {
             Edge::Bottom => Command::Home { session },
-            Edge::Left => {
-                let (start, end) = screen.back_swipe(start);
+            Edge::Left | Edge::Right => {
+                let [start, end] = screen.navigation_swipe(edge, start);
                 Command::Swipe {
                     session,
                     start,
@@ -389,14 +408,14 @@ impl Viewer {
     }
 
     fn queue_zoom(&mut self, event: &ScrollWheelEvent, window: &Window, cx: &mut Context<Self>) {
-        if !self.settings.wheel_zoom
+        if !cx.global::<Preferences>().settings.wheel_zoom
             || self.demo
-            || self.state != Some(State::Live)
+            || !self.ready
             || self.contact.is_some()
             || !self
                 .screen
                 .get()
-                .is_some_and(|screen| screen.bounds.contains(&event.position))
+                .is_some_and(|screen| screen.contains(event.position))
         {
             return;
         }
@@ -432,7 +451,7 @@ impl Viewer {
             return false;
         };
         if let Some(screen) = self.screen.get()
-            && screen.bounds.contains(&position)
+            && screen.contains(position)
             && steps.abs() >= 0.05
         {
             self.send(Command::Pinch {
@@ -443,30 +462,8 @@ impl Viewer {
         true
     }
 
-    fn toggle_wheel_zoom(&mut self, cx: &mut Context<Self>) {
-        self.settings.wheel_zoom = !self.settings.wheel_zoom;
-        self.pending_zoom = None;
-        self.save_settings(cx);
-    }
-
-    fn toggle_dim_on_connect(&mut self, cx: &mut Context<Self>) {
-        self.settings.dim_on_connect = !self.settings.dim_on_connect;
-        self.save_settings(cx);
-    }
-
-    fn save_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings_error = self
-            .settings
-            .save()
-            .map_err(|error| {
-                eprintln!("Could not save Wireglass settings: {error}");
-            })
-            .is_err();
-        cx.notify();
-    }
-
     fn rotate(&mut self, direction: &'static str) {
-        if self.state == Some(State::Live) && self.picture.is_some() {
+        if self.ready {
             self.cancel_contact();
             self.send(Command::Rotate {
                 session: self.session,
@@ -475,601 +472,475 @@ impl Viewer {
         }
     }
 
-    fn status(&self) -> (&'static str, u32) {
-        match self.state {
-            Some(State::Live) if self.picture.is_some() && self.demo => ("Playing", ACCENT),
-            Some(State::Live) if self.picture.is_some() => ("Live", ACCENT),
-            Some(State::WaitingUsb) => ("Waiting for USB", AMBER),
-            Some(State::TrustRequired | State::DeveloperModeRequired) => ("Action needed", AMBER),
-            Some(State::PreparingImage) => ("Preparing device", AMBER),
-            Some(_) => ("Connecting", AMBER),
-            None if self.message.is_some() => ("Action needed", AMBER),
-            None if self.has_selected() => ("Ready to connect", MUTED),
-            None => ("No USB device", MUTED),
-        }
+    fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+        self.cancel_contact();
+        self.settings_open = !self.settings_open;
+        cx.notify();
     }
 
-    fn sidebar(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let mut sidebar = div()
-            .w(px(218.))
-            .h_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .bg(rgb(SIDEBAR))
-            .border_r_1()
-            .border_color(rgb(LINE))
-            .p(px(18.))
-            .gap(px(14.))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(if self.demo {
-                        "Playback source"
-                    } else {
-                        "USB devices"
-                    }),
-            );
-        let mut devices = div()
-            .id("device-list")
-            .flex_1()
-            .min_h(px(if self.settings_open { 44. } else { 0. }))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_2();
-        if self.devices.is_empty() {
-            devices = devices.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(MUTED))
-                    .child("Connect an iPhone or iPad with a USB data cable."),
-            );
-        }
-        for device in &self.devices {
-            let id = device.id.clone();
-            let selected = self.selected.as_ref() == Some(&id);
-            let selectable = self.state.is_none();
-            let description = match (&device.product, &device.os_version) {
-                (Some(product), Some(os)) => {
-                    let name = if product.starts_with("iPad") {
-                        "iPadOS"
-                    } else {
-                        "iOS"
-                    };
-                    format!("{name} {os}")
-                }
-                _ if self.demo => "HEVC fixture".into(),
-                _ => "USB".into(),
+    fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_focus.focus(window, cx);
+        self.toggle_settings(cx);
+    }
+
+    fn key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        if key == "escape" {
+            if self.settings_open {
+                self.close_settings(window, cx);
+            } else {
+                self.cancel_contact();
+            }
+        } else if modifiers.control && modifiers.shift && !event.is_held {
+            let action = match key {
+                "b" => MirrorAction::Back,
+                "h" => MirrorAction::Home,
+                "f" => MirrorAction::Forward,
+                "left" => MirrorAction::RotateLeft,
+                "right" => MirrorAction::RotateRight,
+                "d" => MirrorAction::Disconnect,
+                _ => return,
             };
-            let details = match (device.trusted, &device.os_build) {
-                (Some(false), _) => Some("Trust required".into()),
-                (_, Some(build)) => Some(format!("Build {build}")),
-                _ => None,
-            };
-            devices = devices.child(
-                div()
-                    .id(gpui::SharedString::from(id.clone()))
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p(px(11.))
-                    .rounded_md()
-                    .bg(rgb(if selected { PANEL } else { SIDEBAR }))
-                    .border_1()
-                    .border_color(rgb(if selected { ACCENT } else { LINE }))
-                    .when(selectable, |row| {
-                        row.cursor_pointer().hover(|row| row.bg(rgb(PANEL)))
-                    })
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(device.name.clone()),
-                    )
-                    .child(div().text_xs().text_color(rgb(MUTED)).child(description))
-                    .children(
-                        details
-                            .map(|details| div().text_xs().text_color(rgb(MUTED)).child(details)),
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if view.state.is_none() {
-                            view.selected = Some(id.clone());
-                            view.message = None;
-                            cx.notify();
-                        }
-                    })),
-            );
-        }
-        sidebar = sidebar.child(devices).when(self.settings_open, |sidebar| {
-            sidebar.child(
-                div()
-                    .id("settings-scroll")
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(self.settings_panel(cx)),
-            )
-        });
-        let can_start = self.has_selected() && !self.backend_failed;
-        if self.state.is_some() {
-            sidebar.child(
-                button(
-                    "stop",
-                    if self.demo {
-                        "Stop playback"
-                    } else {
-                        "Disconnect"
-                    },
-                    false,
-                    true,
-                )
-                .on_click(cx.listener(|view, _, window, cx| view.stop(window, cx))),
-            )
+            if self.settings_open {
+                self.close_settings(window, cx);
+            }
+            self.perform(action, window, cx);
+            cx.stop_propagation();
         } else {
-            sidebar.child(
-                button(
-                    "start",
-                    if self.demo {
-                        "Play recording"
-                    } else {
-                        "Connect"
-                    },
-                    true,
-                    can_start,
-                )
-                .on_click(cx.listener(|view, _, _, cx| view.start(cx))),
-            )
+            ui::tab(event, window, cx);
         }
     }
 
-    fn settings_panel(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let wheel_zoom = self.settings.wheel_zoom;
-        let dim_on_connect = self.settings.dim_on_connect;
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .pt_3()
-            .border_t_1()
-            .border_color(rgb(LINE))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Settings"),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_1()
-                    .child(div().text_sm().child("Mouse wheel zoom"))
-                    .child(
-                        button(
-                            "wheel-zoom",
-                            if wheel_zoom { "On" } else { "Off" },
-                            wheel_zoom,
-                            true,
-                        )
-                        .on_click(cx.listener(|view, _, _, cx| view.toggle_wheel_zoom(cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child("Scroll up to zoom in and down to zoom out."),
-            )
-            .when(!self.demo, |panel| {
-                panel
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_1()
-                            .child(div().text_sm().child("Dim on connect"))
-                            .child(
-                                button(
-                                    "dim-on-connect",
-                                    if dim_on_connect { "On" } else { "Off" },
-                                    dim_on_connect,
-                                    true,
-                                )
-                                .on_click(
-                                    cx.listener(|view, _, _, cx| view.toggle_dim_on_connect(cx)),
-                                ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(MUTED))
-                            .child("Sets brightness to minimum."),
-                    )
-            })
-            .when(self.settings_error, |panel| {
-                panel.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(AMBER))
-                        .child("Could not save settings. This change applies for this run."),
-                )
-            })
+    fn perform(&mut self, action: MirrorAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            MirrorAction::Back => self.navigate(Edge::Left, None),
+            MirrorAction::Home => self.navigate(Edge::Bottom, None),
+            MirrorAction::Forward => self.navigate(Edge::Right, None),
+            MirrorAction::RotateLeft => self.rotate("left"),
+            MirrorAction::RotateRight => self.rotate("right"),
+            MirrorAction::Settings => self.toggle_settings(cx),
+            MirrorAction::Disconnect => {
+                self.cancel_contact();
+                window.remove_window();
+            }
+        }
     }
 
-    fn stage(&self, cx: &mut Context<Self>) -> AnyElement {
-        let stage = div()
+    fn stage(&self, cx: &Context<Self>) -> impl IntoElement {
+        let screen = self.screen.clone();
+        let ready = self.ready;
+        let input_ready = ready && !self.rotation_pending;
+        let tablet = self.tablet;
+        let image = self.blurred.as_ref().unwrap_or(&self.picture.image).clone();
+        let display_size = self.picture.display_size;
+        let rotation = self.picture.rotation;
+        div()
+            .id("mirror")
             .relative()
             .flex_1()
             .min_h_0()
             .w_full()
-            .bg(rgb(STAGE))
+            .on_scroll_wheel(cx.listener(|view, event, window, cx| view.queue_zoom(event, window, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                view.focus.focus(window, cx);
+                view.begin_touch(event.position, window, cx);
+            }))
+            .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, _| view.move_touch(event.position)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|view, event: &MouseUpEvent, _, _| {
+                view.end_touch(event.position, false);
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|view, event: &MouseUpEvent, _, _| {
+                view.end_touch(event.position, true);
+            }))
+            .child(canvas(
+                move |bounds, _, _| {
+                    let fitted = fitted_display(bounds, display_size, tablet);
+                    screen.set(input_ready.then_some(Screen {
+                        bounds: fitted,
+                        rotation,
+                        corner_radius: screen_radius(fitted, tablet),
+                    }));
+                    fitted
+                },
+                move |_, fitted, window, _| paint_device(window, fitted, tablet, image, ready),
+            ).size_full())
+            .when(!ready, |stage| {
+                let (title, detail) = match self.state {
+                    State::WaitingUsb => (
+                        "Waiting for USB",
+                        "Plug the cable back in and unlock your device. Mirroring resumes automatically.",
+                    ),
+                    State::PreparingImage => ("Preparing device", "The Apple developer image is being prepared."),
+                    _ => ("Reconnecting…", "Waiting for the device to resume mirroring."),
+                };
+                stage.child(
+                    div().absolute().inset_0().flex().items_center().justify_center().px(px(32.))
+                        .child(
+                            div().flex().flex_col().items_center().text_center().max_w(px(235.))
+                                .child(ui::icon("spinner", 26., rgb(0xf4f4f6)))
+                                .child(div().mt(px(14.)).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                                .child(div().mt(px(6.)).text_size(px(13.)).line_height(px(19.)).text_color(rgb(0xc4c4c8)).child(detail))
+                        )
+                )
+            })
+            .children(self.input_error.as_ref().map(|message| {
+                div().absolute().bottom_4().left_8().right_8().p_3().text_center()
+                    .text_size(px(12.)).text_color(rgb(0xffd491)).bg(rgba(0x1e1e20eb))
+                    .rounded(px(12.)).child(message.clone())
+            }))
+    }
+
+    fn mini_button(
+        &self,
+        action: MirrorAction,
+        name: &'static str,
+        label: &'static str,
+        enabled: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let glyph = ui::icon(
+            name,
+            17.,
+            rgba(if enabled { 0xffffffc7 } else { 0xffffff47 }),
+        );
+        if !enabled {
+            return div()
+                .id(name)
+                .size(px(34.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(glyph);
+        }
+        let view = cx.weak_entity();
+        let mut button = ui::button(name)
+            .size(px(34.))
+            .hover(|style| style.bg(rgba(0xffffff20)))
+            .active(|style| style.bg(rgba(0xffffff30)))
+            .child(glyph);
+        if matches!(action, MirrorAction::Settings) {
+            button = button
+                .track_focus(&self.settings_focus)
+                .when(self.settings_open, |button| button.bg(rgba(0xffffff20)));
+        }
+        if matches!(action, MirrorAction::RotateRight) {
+            button = button.on_aux_click(cx.listener(|view, event: &gpui::ClickEvent, _, _| {
+                if event.is_right_click() {
+                    view.rotate("left");
+                }
+            }));
+        }
+        ui::with_tooltip(
+            ui::activate(button, move |window, cx| {
+                let _ = view.update(cx, |view, cx| view.perform(action, window, cx));
+            }),
+            label,
+        )
+    }
+
+    fn toolbar(&self, cx: &Context<Self>) -> Div {
+        let navigate = self.ready && !self.demo;
+        div()
+            .relative()
+            .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .overflow_hidden();
-        if let Some(Picture {
-            image,
-            display_size,
-            rotation,
-            ..
-        }) = &self.picture
-        {
-            let image = image.clone();
-            let (width, height) = *display_size;
-            let rotation = *rotation;
-            let screen = self.screen.clone();
-            let show_edges = !self.demo;
-            stage
-                .id("screen")
-                .on_scroll_wheel(cx.listener(|view, event, window, cx| {
-                    view.queue_zoom(event, window, cx);
-                }))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
-                        view.begin_touch(event.position, window, cx);
-                    }),
-                )
-                .on_mouse_move(cx.listener(|view, event: &gpui::MouseMoveEvent, _, _| {
-                    view.move_touch(event.position);
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|view, event: &gpui::MouseUpEvent, _, _| {
-                        view.end_touch(event.position, false);
-                    }),
-                )
-                .on_mouse_up_out(
-                    MouseButton::Left,
-                    cx.listener(|view, event: &gpui::MouseUpEvent, _, _| {
-                        view.end_touch(event.position, true);
-                    }),
-                )
-                .child(
-                    canvas(
-                        move |bounds, _, _| {
-                            let available_w = (f32::from(bounds.size.width) - 36.).max(1.);
-                            let available_h = (f32::from(bounds.size.height) - 36.).max(1.);
-                            let scale =
-                                (available_w / width as f32).min(available_h / height as f32);
-                            let width = px(width as f32 * scale);
-                            let height = px(height as f32 * scale);
-                            let fitted = Bounds {
-                                origin: point(
-                                    bounds.origin.x + (bounds.size.width - width) / 2.,
-                                    bounds.origin.y + (bounds.size.height - height) / 2.,
-                                ),
-                                size: size(width, height),
-                            };
-                            screen.set(Some(Screen {
-                                bounds: fitted,
-                                rotation,
-                            }));
-                            fitted
-                        },
-                        move |_, fitted, window, _| {
-                            window.paint_quad(fill(fitted, rgb(0x080e10)));
-                            let _ = window.paint_image(fitted, Corners::default(), image, 0, false);
-                            if show_edges {
-                                paint_edge_guides(window, fitted);
-                            }
-                        },
-                    )
-                    .size_full(),
-                )
-                .into_any_element()
-        } else {
-            let label = self.status().0;
-            let detail = self.message.as_deref().unwrap_or(if self.state.is_some() {
-                "Waiting for the first video frame."
-            } else if self.has_selected() {
-                "Select a device and connect to view its screen."
-            } else {
-                "When a device is attached, it will appear in the device picker."
-            });
-            stage
-                .child(
-                    div()
-                        .max_w(px(370.))
-                        .mx_6()
-                        .p_6()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_3()
-                        .text_center()
-                        .child(
-                            div()
-                                .w(px(36.))
-                                .h(px(54.))
-                                .border_2()
-                                .border_color(rgb(LINE))
-                                .rounded_lg()
-                                .flex()
-                                .items_end()
-                                .justify_center()
-                                .pb(px(6.))
-                                .child(div().w(px(12.)).h(px(2.)).rounded_full().bg(rgb(ACCENT))),
-                        )
-                        .child(
-                            div()
-                                .text_lg()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(label),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(MUTED))
-                                .child(detail.to_owned()),
-                        ),
-                )
-                .into_any_element()
-        }
+            .h(px(TOOLBAR_HEIGHT + OUTER_MARGIN))
+            .pb(px(OUTER_MARGIN))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .p(px(2.))
+                    .border_1()
+                    .border_color(rgba(0xffffff35))
+                    .rounded_full()
+                    .bg(rgba(0x252527ed))
+                    .shadow_md()
+                    .child(self.mini_button(
+                        MirrorAction::Back,
+                        "back",
+                        "Back · Ctrl+Shift+B",
+                        navigate,
+                        cx,
+                    ))
+                    .child(self.mini_button(
+                        MirrorAction::Home,
+                        "home",
+                        "Home · Ctrl+Shift+H",
+                        navigate,
+                        cx,
+                    ))
+                    .child(self.mini_button(
+                        MirrorAction::Forward,
+                        "forward",
+                        "Forward · Ctrl+Shift+F",
+                        navigate,
+                        cx,
+                    ))
+                    .child(self.mini_button(
+                        MirrorAction::RotateRight,
+                        "rotate",
+                        "Rotate · Ctrl+Shift+← / →",
+                        self.ready,
+                        cx,
+                    ))
+                    .child(div().mx(px(3.)).w(px(1.)).h(px(16.)).bg(rgba(0xffffff29)))
+                    .child(self.mini_button(
+                        MirrorAction::Settings,
+                        "settings",
+                        "Settings",
+                        true,
+                        cx,
+                    ))
+                    .child(self.mini_button(
+                        MirrorAction::Disconnect,
+                        "disconnect",
+                        "Disconnect · Ctrl+Shift+D",
+                        true,
+                        cx,
+                    )),
+            )
     }
 }
 
-fn button(
-    id: &'static str,
-    label: &'static str,
-    primary: bool,
-    active: bool,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(if active && primary { ACCENT } else { LINE }))
-        .bg(rgb(if active && primary { ACCENT } else { PANEL }))
-        .text_color(rgb(if !active {
-            MUTED
-        } else if primary {
-            STAGE
-        } else {
-            INK
-        }))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_sm()
-        .px_3()
-        .py_2()
-        .text_center()
-        .when(active, |button| {
-            button
-                .cursor_pointer()
-                .hover(move |button| button.bg(rgb(if primary { 0xd4ffac } else { 0x30494b })))
-        })
-        .child(label)
-}
-
-fn paint_edge_guides(window: &mut Window, display: Bounds<Pixels>) {
-    let center = display.center();
-    let bottom = Bounds::centered_at(
-        point(center.x, display.bottom() + px(8.)),
-        size(px(44.).min(display.size.width / 2.), px(3.)),
-    );
-    let left = Bounds::centered_at(
-        point(display.origin.x - px(8.), center.y),
-        size(px(3.), px(44.).min(display.size.height / 2.)),
-    );
-    for guide in [bottom, left] {
-        window.paint_quad(fill(guide, rgb(MUTED)));
-    }
+#[derive(Clone, Copy)]
+enum MirrorAction {
+    Back,
+    Home,
+    Forward,
+    RotateLeft,
+    RotateRight,
+    Settings,
+    Disconnect,
 }
 
 impl Render for Viewer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (status, accent) = self.status();
-        let video = self.picture.as_ref().map(|frame| {
-            let dimensions = match self.geometry {
-                Some((_, width, height)) if width > 0 && height > 0 => {
-                    format!("{width} × {height}")
-                }
-                _ => format!("{} × {}", frame.width, frame.height),
-            };
-            format!("{}  ·  {dimensions}", frame.codec.to_uppercase())
-        });
-        let rotating = self.picture.is_some() && self.state == Some(State::Live);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
-            .bg(rgb(SHELL))
-            .text_color(rgb(INK))
+            .text_color(rgb(DARK.ink))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
+            .child(self.stage(cx))
+            .child(self.toolbar(cx))
             .child(
                 div()
-                    .h(px(56.))
-                    .flex_none()
-                    .px(px(18.))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .border_b_1()
-                    .border_color(rgb(LINE))
-                    .child(
-                        div()
-                            .w(px(26.))
-                            .h(px(26.))
-                            .rounded_md()
-                            .bg(rgb(ACCENT))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .w(px(11.))
-                                    .h(px(15.))
-                                    .border_2()
-                                    .border_color(rgb(STAGE))
-                                    .rounded_sm(),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Wireglass"),
-                    )
-                    .when(!self.demo, |header| {
-                        header.child(
-                            button(
-                                "settings",
-                                if self.settings_open {
-                                    "Done"
-                                } else {
-                                    "Settings"
-                                },
-                                false,
-                                true,
-                            )
-                            .ml_auto()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.settings_open = !view.settings_open;
-                                cx.notify();
-                            })),
-                        )
+                    .id("drag")
+                    .absolute()
+                    .top(px(5.))
+                    .left(px(10.))
+                    .right(px(10.))
+                    .h(px(14.))
+                    .window_control_area(WindowControlArea::Drag)
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        cx.stop_propagation();
+                        window.start_window_move();
+                    })
+                    .tooltip({
+                        let name = self.device_name.clone();
+                        move |_, cx| cx.new(|_| DragHint(name.clone())).into()
                     }),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.sidebar(cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .h(px(55.))
-                                    .px(px(18.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .border_b_1()
-                                    .border_color(rgb(LINE))
-                                    .child(
-                                        div()
-                                            .text_base()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child("Viewer"),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .gap_2()
-                                            .child(
-                                                button(
-                                                    "rotate-left",
-                                                    "Rotate left",
-                                                    false,
-                                                    rotating,
-                                                )
-                                                .on_click(
-                                                    cx.listener(|view, _, _, _| {
-                                                        view.rotate("left")
-                                                    }),
-                                                ),
-                                            )
-                                            .child(
-                                                button(
-                                                    "rotate-right",
-                                                    "Rotate right",
-                                                    false,
-                                                    rotating,
-                                                )
-                                                .on_click(cx.listener(|view, _, _, _| {
-                                                    view.rotate("right")
-                                                })),
-                                            ),
-                                    ),
-                            )
-                            .child(self.stage(cx))
-                            .children(self.input_error.as_ref().map(|message| {
-                                div()
-                                    .px_4()
-                                    .py_2()
-                                    .text_sm()
-                                    .text_color(rgb(AMBER))
-                                    .child(message.clone())
-                            }))
-                            .child(
-                                div()
-                                    .h(px(if self.demo { 38. } else { 48. }))
-                                    .flex_none()
-                                    .px(px(18.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .border_t_1()
-                                    .border_color(rgb(LINE))
-                                    .text_xs()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                div().size(px(7.)).rounded_full().bg(rgb(accent)),
-                                            )
-                                            .child(div().text_color(rgb(MUTED)).child(status)),
-                                    )
-                                    .when(!self.demo, |footer| {
-                                        footer.child(
-                                            div()
-                                                .flex()
-                                                .gap_2()
-                                                .items_center()
-                                                .child(
-                                                    button("back", "Back", false, rotating)
-                                                        .on_click(cx.listener(|view, _, _, _| {
-                                                            view.navigate(Edge::Left, None)
-                                                        })),
-                                                )
-                                                .child(
-                                                    button("home", "Home", false, rotating)
-                                                        .on_click(cx.listener(|view, _, _, _| {
-                                                            view.navigate(Edge::Bottom, None)
-                                                        })),
-                                                ),
-                                        )
-                                    })
-                                    .children(
-                                        video
-                                            .map(|video| div().text_color(rgb(MUTED)).child(video)),
-                                    ),
-                            ),
-                    ),
-            )
+            .children(resize_handles())
+            .when(self.settings_open, |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bottom(px(TOOLBAR_HEIGHT + OUTER_MARGIN))
+                        .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, _, window, cx| {
+                                cx.stop_propagation();
+                                view.close_settings(window, cx);
+                            }),
+                        )
+                        .on_scroll_wheel(cx.listener(|view, _, window, cx| {
+                            cx.stop_propagation();
+                            view.close_settings(window, cx);
+                        })),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_3()
+                        .right_3()
+                        .bottom(px(TOOLBAR_HEIGHT + OUTER_MARGIN + 10.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .occlude()
+                                .child(ui::settings_panel(&DARK, cx))
+                                .with_animation(
+                                    "settings-fade",
+                                    Animation::new(Duration::from_millis(200)),
+                                    |panel, progress| panel.opacity(progress),
+                                ),
+                        ),
+                )
+            })
+    }
+}
+
+struct DragHint(SharedString);
+
+impl Render for DragHint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(DARK.ground))
+            .text_color(rgb(DARK.ink))
+            .text_size(px(11.))
+            .child(self.0.clone())
+    }
+}
+
+fn resize_handles() -> [Div; 4] {
+    [
+        div()
+            .absolute()
+            .top_0()
+            .left_2()
+            .right_2()
+            .h(px(5.))
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.start_window_resize(ResizeEdge::Top)
+            }),
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .w(px(5.))
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.start_window_resize(ResizeEdge::Left)
+            }),
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(5.))
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.start_window_resize(ResizeEdge::Right)
+            }),
+        div()
+            .absolute()
+            .bottom_0()
+            .left_2()
+            .right_2()
+            .h(px(5.))
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                window.start_window_resize(ResizeEdge::Bottom)
+            }),
+    ]
+}
+
+fn bezel(tablet: bool) -> f32 {
+    if tablet { 14. } else { 9. }
+}
+
+fn horizontal_chrome(tablet: bool) -> f32 {
+    2. * (OUTER_MARGIN + bezel(tablet))
+}
+
+fn vertical_chrome(tablet: bool) -> f32 {
+    horizontal_chrome(tablet) + OUTER_MARGIN + TOOLBAR_HEIGHT
+}
+
+fn window_size(
+    (width, height): (u32, u32),
+    tablet: bool,
+    long_side: f32,
+    limit: Option<Size<Pixels>>,
+) -> Size<Pixels> {
+    let width = width.max(1) as f32;
+    let height = height.max(1) as f32;
+    let horizontal = horizontal_chrome(tablet);
+    let vertical = vertical_chrome(tablet);
+    let mut scale = long_side / width.max(height);
+    if let Some(limit) = limit {
+        scale = scale.min(((f32::from(limit.width) - horizontal - 16.) / width).max(0.));
+        scale = scale.min(((f32::from(limit.height) - vertical - 16.) / height).max(0.));
+    }
+    size(
+        px((width * scale + horizontal).round().max(MIN_WIDTH)),
+        px((height * scale + vertical).round().max(MIN_HEIGHT)),
+    )
+}
+
+fn fitted_display(
+    bounds: Bounds<Pixels>,
+    (width, height): (u32, u32),
+    tablet: bool,
+) -> Bounds<Pixels> {
+    let padding = horizontal_chrome(tablet);
+    let available_w = (f32::from(bounds.size.width) - padding).max(1.);
+    let available_h = (f32::from(bounds.size.height) - padding).max(1.);
+    let scale = (available_w / width as f32).min(available_h / height as f32);
+    Bounds::centered_at(
+        bounds.center(),
+        size(px(width as f32 * scale), px(height as f32 * scale)),
+    )
+}
+
+fn screen_radius(display: Bounds<Pixels>, tablet: bool) -> Pixels {
+    display.size.width.min(display.size.height) * if tablet { 0.038 } else { 0.135 }
+}
+
+fn paint_device(
+    window: &mut Window,
+    display: Bounds<Pixels>,
+    tablet: bool,
+    image: Arc<RenderImage>,
+    ready: bool,
+) {
+    let radius = screen_radius(display, tablet);
+    let shell = display.dilate(px(bezel(tablet)));
+    let shell_radius = radius + px(bezel(tablet));
+    window.paint_shadows(
+        shell,
+        Corners::all(shell_radius),
+        &[BoxShadow {
+            color: rgba(0x00000037).into(),
+            offset: point(px(0.), px(5.)),
+            blur_radius: px(12.),
+            spread_radius: px(0.),
+        }],
+    );
+    window.paint_quad(
+        fill(
+            shell,
+            linear_gradient(
+                155.,
+                linear_color_stop(rgb(0x9c9fa5), 0.),
+                linear_color_stop(rgb(0x3b3c40), 1.),
+            ),
+        )
+        .corner_radii(Corners::all(shell_radius)),
+    );
+    window.paint_quad(
+        fill(shell.inset(px(2.)), rgb(0x000000)).corner_radii(Corners::all(shell_radius - px(2.))),
+    );
+    let corners = Corners::all(radius);
+    let _ = window.paint_image(display, corners, image, 0, false);
+    if !ready {
+        window.paint_quad(fill(display, rgba(0x10101496)).corner_radii(corners));
     }
 }
