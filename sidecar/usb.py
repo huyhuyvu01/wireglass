@@ -75,6 +75,15 @@ def pinch_paths(fingers):
     return paths
 
 
+def keyboard_usages(usages):
+    # The upstream virtual keyboard encodes usages below 240 in a bitmap.
+    if (not isinstance(usages, list) or len(usages) > 236
+            or not all(type(usage) is int and 4 <= usage < 240 for usage in usages)
+            or len(set(usages)) != len(usages)):
+        raise ValueError("keyboard usages must be distinct HID Keyboard usages from 4 to 239")
+    return tuple(usages)
+
+
 async def usb_devices():
     return await asyncio.wait_for(usbmux.select_devices_by_connection_type("USB"), 3)
 
@@ -200,15 +209,18 @@ class Mirror:
     async def ensure_hid(self):
         active_stream = self.stream._active_service
         if active_stream is None:
-            raise SetupError("not_ready", "Wait for the live screen before sending touch input.")
+            raise SetupError("not_ready", "Wait for the live screen before sending input.")
         if self.hid_stream is active_stream:
             return
         async with asyncio.timeout(5):
             if self.hid is not None:
                 old, self.hid = self.hid, None
                 self.service_id = None
-                self.keyboard_id = None
+                keyboard_id, self.keyboard_id = self.keyboard_id, None
                 self.contact = None
+                if keyboard_id is not None:
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(old.send_keyboard(keyboard_id), timeout=0.2)
                 await old.close()
             hid = UniversalHIDServiceService(self.rsd)
             try:
@@ -287,13 +299,24 @@ class Mirror:
                 await asyncio.sleep(HOME_DOUBLE_PRESS_GAP)
                 await press_consumer_button(service, CONSUMER_MENU)
 
+    async def ensure_keyboard(self):
+        await self.ensure_hid()
+        hid = self.hid
+        if self.keyboard_id is None:
+            self.keyboard_id = await hid.create_keyboard_service(product="Wireglass keyboard")
+        return hid, self.keyboard_id
+
+    async def keyboard(self, usages):
+        async with asyncio.timeout(5):
+            if usages:
+                hid, keyboard_id = await self.ensure_keyboard()
+                await hid.send_keyboard(keyboard_id, usages)
+            elif self.keyboard_id is not None:
+                await self.hid.send_keyboard(self.keyboard_id)
+
     async def back(self):
         async with asyncio.timeout(5):
-            await self.ensure_hid()
-            hid = self.hid
-            if self.keyboard_id is None:
-                self.keyboard_id = await hid.create_keyboard_service(product="Wireglass keyboard")
-            keyboard_id = self.keyboard_id
+            hid, keyboard_id = await self.ensure_keyboard()
             try:
                 await hid.send_keyboard(keyboard_id, (KEY_LEFT_GUI, KEY_LBRACKET))
                 await asyncio.sleep(0.05)
@@ -321,6 +344,8 @@ class Mirror:
         if self.hid is not None:
             if self.contact is not None:
                 await bounded(self.touch("cancel", *self.contact[:2]))
+            if self.keyboard_id is not None:
+                await bounded(self.hid.send_keyboard(self.keyboard_id))
             await bounded(self.hid.close())
         if self.stream._active_service is not None:
             # Use the upstream shutdown API to release the device sharing indicator.
@@ -512,6 +537,8 @@ class UsbBackend:
             await self.mirror.swipe(touch_point(header["start"]), touch_point(header["end"]))
         elif op == "pinch":
             await self.mirror.pinch(pinch_paths(header["fingers"]))
+        elif op == "keyboard":
+            await self.mirror.keyboard(keyboard_usages(header["usages"]))
         elif op == "back":
             await self.mirror.back()
         elif op in ("home", "app_switcher"):

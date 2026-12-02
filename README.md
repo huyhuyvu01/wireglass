@@ -6,6 +6,8 @@ The [hardware run](HARDWARE.md) covers an iPhone on Ubuntu. Windows and iPad har
 
 Start a short upward drag at or just below the bottom of the mirrored screen to go Home. **Back** sends Command+[ to apps that handle that shortcut. You can also right-click the mirrored screen or drag right from just outside the left edge. For other apps, click their own Back control in the mirror. **App Switcher** opens the system app cards in either orientation. With the mirror focused, **Ctrl+Shift+B** triggers Back, **Ctrl+Shift+H** sends Home, **Ctrl+Shift+M** opens App Switcher, and **Ctrl+Shift+F** swipes from the right edge for apps that support Forward. Use **Ctrl+Shift+Left** or **Right** to rotate and **Ctrl+Shift+D** to disconnect.
 
+Click the mirrored screen and type to send keys to the device. Wireglass uses US keyboard mappings and forwards modifier keys, arrows, and held keys. Super or Windows maps to Command, and Alt maps to Option. Press **F6** to switch keyboard focus between the device and Wireglass. When Wireglass has focus, **Tab** moves through its controls. Opening Settings or leaving the mirror window releases held keys.
+
 In **Settings**, enable **Mouse wheel zoom** to send two-finger gestures over the mirrored screen. Scroll up to zoom in and down to zoom out in games and apps that support pinch gestures. The setting starts off and saves across launches.
 
 Enable **Dim on connect** in **Settings** to lower the device screen to minimum brightness when a USB mirror goes live. It starts off, saves across launches, and applies to the next session you start and its automatic USB reconnects. Wireglass holds the device's Brightness Down key for four seconds without locking it. You can raise brightness again in the device's Control Center.

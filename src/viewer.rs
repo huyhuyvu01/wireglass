@@ -2,6 +2,7 @@ use crate::{
     backend::Picture,
     home::Home,
     input::{Edge, Screen, wheel_steps},
+    keyboard::Keyboard,
     protocol::{Command, Device, Event, State, Touch},
     ui::{self, DARK, Preferences},
 };
@@ -60,10 +61,13 @@ pub struct Viewer {
     settings_open: bool,
     hover_hint: Option<&'static str>,
     focus: FocusHandle,
+    mirror_focus: FocusHandle,
     settings_focus: FocusHandle,
+    keyboard: Keyboard,
     pending_zoom: Option<(Point<Pixels>, f32)>,
     zoom_scheduled: bool,
     _activation: Subscription,
+    _keyboard_blur: Subscription,
     _preferences: Subscription,
 }
 
@@ -107,12 +111,19 @@ impl Viewer {
         let serial = device.id.clone();
         cx.on_release(move |view, cx| {
             view.cancel_contact();
+            view.release_keys();
             home.update(cx, |home, cx| home.end_session(&serial, session, cx));
         })
         .detach();
         window.set_window_title(&format!("{} — Wireglass", device.name));
         let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        let mirror_focus = cx.focus_handle();
+        let keyboard_blur = cx.on_blur(&mirror_focus, window, |view, _, _| view.release_keys());
+        if demo {
+            focus.focus(window, cx);
+        } else {
+            mirror_focus.focus(window, cx);
+        }
         Self {
             commands,
             demo,
@@ -130,14 +141,18 @@ impl Viewer {
             settings_open: false,
             hover_hint: None,
             focus,
+            mirror_focus,
             settings_focus: cx.focus_handle(),
+            keyboard: Keyboard::default(),
             pending_zoom: None,
             zoom_scheduled: false,
             _activation: cx.observe_window_activation(window, |view, window, _| {
                 if !window.is_window_active() {
                     view.cancel_contact();
+                    view.release_keys();
                 }
             }),
+            _keyboard_blur: keyboard_blur,
             _preferences: cx.observe_global::<Preferences>(|view, cx| {
                 if !cx.global::<Preferences>().settings.wheel_zoom {
                     view.pending_zoom = None;
@@ -162,6 +177,7 @@ impl Viewer {
                         self.ready = false;
                         self.geometry = None;
                         self.cancel_contact();
+                        self.release_keys();
                         self.input_error = None;
                         self.screen.set(None);
                         if state == State::WaitingUsb && self.blurred.is_none() {
@@ -193,6 +209,7 @@ impl Viewer {
                 {
                     self.input_error = Some(message);
                     self.cancel_contact();
+                    self.release_keys();
                 }
                 _ => {}
             }
@@ -398,7 +415,10 @@ impl Viewer {
         let session = self.session;
         match edge {
             Edge::Bottom => self.send(Command::Home { session }),
-            Edge::Left => self.send(Command::Back { session }),
+            Edge::Left => {
+                self.release_keys();
+                self.send(Command::Back { session });
+            }
             Edge::Right => {
                 let [start, end] = screen.forward_swipe();
                 self.send(Command::Swipe {
@@ -487,6 +507,7 @@ impl Viewer {
 
     fn toggle_settings(&mut self, cx: &mut Context<Self>) {
         self.cancel_contact();
+        self.release_keys();
         self.settings_open = !self.settings_open;
         self.hover_hint = None;
         cx.notify();
@@ -505,28 +526,89 @@ impl Viewer {
     ) {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
-        if key == "escape" {
-            if self.settings_open {
-                self.close_settings(window, cx);
-            } else {
-                self.cancel_contact();
+        if key == "f6" && !modifiers.modified() && !self.demo && !self.settings_open {
+            if !event.is_held {
+                if self.mirror_focus.is_focused(window) {
+                    self.release_keys();
+                    self.focus.focus(window, cx);
+                } else {
+                    self.mirror_focus.focus(window, cx);
+                }
             }
-        } else if modifiers.control && modifiers.shift && !event.is_held {
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape" && self.settings_open {
+            self.close_settings(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape" && self.contact.is_some() {
+            self.cancel_contact();
+            cx.stop_propagation();
+            return;
+        }
+        if modifiers.control && modifiers.shift && !modifiers.alt && !modifiers.platform {
             let action = match key {
-                "b" => MirrorAction::Back,
-                "h" => MirrorAction::Home,
-                "f" => MirrorAction::Forward,
-                "m" => MirrorAction::AppSwitcher,
-                "left" => MirrorAction::RotateLeft,
-                "right" => MirrorAction::RotateRight,
-                "d" => MirrorAction::Disconnect,
-                _ => return,
+                "b" => Some(MirrorAction::Back),
+                "h" => Some(MirrorAction::Home),
+                "f" => Some(MirrorAction::Forward),
+                "m" => Some(MirrorAction::AppSwitcher),
+                "left" => Some(MirrorAction::RotateLeft),
+                "right" => Some(MirrorAction::RotateRight),
+                "d" => Some(MirrorAction::Disconnect),
+                _ => None,
             };
-            self.perform(action, window, cx);
+            if let Some(action) = action {
+                if !event.is_held {
+                    self.release_keys();
+                    self.perform(action, window, cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+        }
+        if self.keyboard_active(window) {
+            let modifiers = gpui::Modifiers {
+                shift: modifiers.shift || window.modifiers().shift,
+                ..modifiers
+            };
+            let report = self.keyboard.press(&event.keystroke, modifiers);
+            self.send_keys(report);
             cx.stop_propagation();
         } else {
             ui::tab(event, window, cx);
         }
+    }
+
+    fn key_up(&mut self, event: &gpui::KeyUpEvent, window: &mut Window, _: &mut Context<Self>) {
+        if self.keyboard_active(window) {
+            let modifiers = event.keystroke.modifiers;
+            let modifiers = gpui::Modifiers {
+                shift: modifiers.shift || window.modifiers().shift,
+                ..modifiers
+            };
+            let report = self.keyboard.release(&event.keystroke, modifiers);
+            self.send_keys(report);
+        }
+    }
+
+    fn keyboard_active(&self, window: &Window) -> bool {
+        self.ready && !self.demo && !self.settings_open && self.mirror_focus.is_focused(window)
+    }
+
+    fn send_keys(&self, report: Option<Vec<u8>>) {
+        if let Some(usages) = report {
+            self.send(Command::Keyboard {
+                session: self.session,
+                usages,
+            });
+        }
+    }
+
+    fn release_keys(&mut self) {
+        let report = self.keyboard.clear();
+        self.send_keys(report);
     }
 
     fn perform(&mut self, action: MirrorAction, window: &mut Window, cx: &mut Context<Self>) {
@@ -555,13 +637,14 @@ impl Viewer {
         let rotation = self.picture.rotation;
         div()
             .id("mirror")
+            .track_focus(&self.mirror_focus)
             .relative()
             .flex_1()
             .min_h_0()
             .w_full()
             .on_scroll_wheel(cx.listener(|view, event, window, cx| view.queue_zoom(event, window, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|view, event: &MouseDownEvent, window, cx| {
-                view.focus.focus(window, cx);
+                view.mirror_focus.focus(window, cx);
                 view.begin_touch(event.position, window, cx);
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(|view, event: &MouseDownEvent, _, _| {
@@ -834,6 +917,15 @@ impl Render for Viewer {
             .text_color(rgb(DARK.ink))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .on_key_up(cx.listener(Self::key_up))
+            .on_modifiers_changed(cx.listener(
+                |view, event: &gpui::ModifiersChangedEvent, window, _| {
+                    if view.keyboard_active(window) {
+                        let report = view.keyboard.update(event.modifiers);
+                        view.send_keys(report);
+                    }
+                },
+            ))
             .child(self.stage(cx))
             .child(self.footer(viewport.height, cx))
             .child(

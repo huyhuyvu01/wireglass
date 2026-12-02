@@ -3,6 +3,7 @@ mod backend;
 mod desktop;
 mod home;
 mod input;
+mod keyboard;
 mod protocol;
 mod settings;
 mod ui;

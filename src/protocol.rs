@@ -114,6 +114,10 @@ pub enum Command {
         session: u32,
         fingers: [TouchPath; 2],
     },
+    Keyboard {
+        session: u32,
+        usages: Vec<u8>,
+    },
     Back {
         session: u32,
     },
