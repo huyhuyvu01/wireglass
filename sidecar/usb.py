@@ -46,6 +46,7 @@ CONSUMER_MENU = 0x40
 BRIGHTNESS_DOWN = 0x70
 DIM_HOLD_SECONDS = 4
 HOME_DOUBLE_PRESS_GAP = 0.08
+KEYBOARD_SHORTCUT_STEP_SECONDS = 0.05
 
 
 class SetupError(Exception):
@@ -324,8 +325,12 @@ class Mirror:
         async with asyncio.timeout(5):
             hid, keyboard_id = await self.ensure_keyboard()
             try:
+                # iOS can interpret the key before Command if both arrive in one report.
+                await hid.send_keyboard(keyboard_id, (KEY_LEFT_GUI,))
+                await asyncio.sleep(KEYBOARD_SHORTCUT_STEP_SECONDS)
                 await hid.send_keyboard(keyboard_id, (KEY_LEFT_GUI, usage))
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(KEYBOARD_SHORTCUT_STEP_SECONDS)
+                await hid.send_keyboard(keyboard_id, (KEY_LEFT_GUI,))
             finally:
                 await hid.send_keyboard(keyboard_id)
 

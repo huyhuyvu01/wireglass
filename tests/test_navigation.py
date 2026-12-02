@@ -53,7 +53,9 @@ class NavigationTest(unittest.IsolatedAsyncioTestCase):
             await self.backend.command({"type": "back", "session": 1})
         hid.create_keyboard_service.assert_awaited_once_with(product="Wireglass keyboard")
         self.assertEqual(hid.send_keyboard.await_args_list, [
+            call(keyboard_id, (0xE3,)),
             call(keyboard_id, (0xE3, 0x2F)),
+            call(keyboard_id, (0xE3,)),
             call(keyboard_id),
         ] * 2)
         hid.send_touchscreen.assert_not_awaited()
@@ -68,7 +70,8 @@ class NavigationTest(unittest.IsolatedAsyncioTestCase):
         hid.create_keyboard_service.assert_awaited_once_with(product="Wireglass keyboard")
         self.assertEqual(hid.send_keyboard.await_args_list, [
             call(keyboard_id, (0x04, 0xE1)), call(keyboard_id, (0x04, 0x4F)), call(keyboard_id),
-            call(keyboard_id, (0xE3, 0x2F)), call(keyboard_id),
+            call(keyboard_id, (0xE3,)), call(keyboard_id, (0xE3, 0x2F)),
+            call(keyboard_id, (0xE3,)), call(keyboard_id),
         ])
 
     async def test_invalid_keyboard_report_does_not_open_the_keyboard(self):
