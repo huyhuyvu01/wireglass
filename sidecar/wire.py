@@ -6,6 +6,7 @@ import struct
 VERSION = 1
 MAX_HEADER = 64 * 1024
 MAX_PAYLOAD = 16 * 1024 * 1024
+MAX_CLIPBOARD = 1024 * 1024
 
 
 def read_exact(source, length):

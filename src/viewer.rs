@@ -1,5 +1,6 @@
 use crate::{
     backend::Picture,
+    clipboard::{ClipboardBridge, ClipboardShortcut},
     home::Home,
     input::{Edge, Screen, wheel_steps},
     keyboard::Keyboard,
@@ -64,6 +65,7 @@ pub struct Viewer {
     mirror_focus: FocusHandle,
     settings_focus: FocusHandle,
     keyboard: Keyboard,
+    clipboard: ClipboardBridge,
     pending_zoom: Option<(Point<Pixels>, f32)>,
     zoom_scheduled: bool,
     _activation: Subscription,
@@ -118,7 +120,10 @@ impl Viewer {
         window.set_window_title(&format!("{} — Wireglass", device.name));
         let focus = cx.focus_handle();
         let mirror_focus = cx.focus_handle();
-        let keyboard_blur = cx.on_blur(&mirror_focus, window, |view, _, _| view.release_keys());
+        let keyboard_blur = cx.on_blur(&mirror_focus, window, |view, _, _| {
+            view.release_keys();
+            view.clipboard.release_shortcuts();
+        });
         if demo {
             focus.focus(window, cx);
         } else {
@@ -144,12 +149,14 @@ impl Viewer {
             mirror_focus,
             settings_focus: cx.focus_handle(),
             keyboard: Keyboard::default(),
+            clipboard: ClipboardBridge::default(),
             pending_zoom: None,
             zoom_scheduled: false,
             _activation: cx.observe_window_activation(window, |view, window, _| {
                 if !window.is_window_active() {
                     view.cancel_contact();
                     view.release_keys();
+                    view.clipboard.release_shortcuts();
                 }
             }),
             _keyboard_blur: keyboard_blur,
@@ -178,6 +185,7 @@ impl Viewer {
                         self.geometry = None;
                         self.cancel_contact();
                         self.release_keys();
+                        self.clipboard = ClipboardBridge::default();
                         self.input_error = None;
                         self.screen.set(None);
                         if state == State::WaitingUsb && self.blurred.is_none() {
@@ -210,6 +218,14 @@ impl Viewer {
                     self.input_error = Some(message);
                     self.cancel_contact();
                     self.release_keys();
+                }
+                Event::Clipboard {
+                    session,
+                    request,
+                    text,
+                    error,
+                } if session == self.session => {
+                    self.clipboard.complete(request, text, error, cx);
                 }
                 _ => {}
             }
@@ -508,6 +524,7 @@ impl Viewer {
     fn toggle_settings(&mut self, cx: &mut Context<Self>) {
         self.cancel_contact();
         self.release_keys();
+        self.clipboard.release_shortcuts();
         self.settings_open = !self.settings_open;
         self.hover_hint = None;
         cx.notify();
@@ -569,6 +586,27 @@ impl Viewer {
             }
         }
         if self.keyboard_active(window) {
+            if modifiers.secondary()
+                && !modifiers.alt
+                && !(modifiers.control && modifiers.platform)
+                && let Some(shortcut) = ClipboardShortcut::from_key(key)
+            {
+                if !event.is_held {
+                    if let Some(command) =
+                        self.clipboard
+                            .press(shortcut, modifiers.shift, self.session, cx)
+                    {
+                        self.release_keys();
+                        self.send(command);
+                    }
+                    cx.notify();
+                }
+                cx.stop_propagation();
+                return;
+            }
+            if self.clipboard.status.take().is_some() {
+                cx.notify();
+            }
             let modifiers = gpui::Modifiers {
                 shift: modifiers.shift || window.modifiers().shift,
                 ..modifiers
@@ -582,6 +620,7 @@ impl Viewer {
     }
 
     fn key_up(&mut self, event: &gpui::KeyUpEvent, window: &mut Window, _: &mut Context<Self>) {
+        self.clipboard.release(&event.keystroke.key);
         if self.keyboard_active(window) {
             let modifiers = event.keystroke.modifiers;
             let modifiers = gpui::Modifiers {
@@ -839,15 +878,20 @@ impl Viewer {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .children(self.hover_hint.map(|hint| {
-                        div()
-                            .px_2()
-                            .rounded_full()
-                            .bg(rgb(DARK.ground))
-                            .text_size(px(11.))
-                            .line_height(px(16.))
-                            .child(hint)
-                    })),
+                    .children(
+                        self.hover_hint
+                            .map(gpui::SharedString::from)
+                            .or_else(|| self.clipboard.status.clone())
+                            .map(|hint| {
+                                div()
+                                    .px_2()
+                                    .rounded_full()
+                                    .bg(rgb(DARK.ground))
+                                    .text_size(px(11.))
+                                    .line_height(px(16.))
+                                    .child(hint)
+                            }),
+                    ),
             )
     }
 

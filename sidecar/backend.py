@@ -5,10 +5,11 @@ import asyncio
 import logging
 import sys
 
-from wire import read_message, write_message
+from wire import MAX_CLIPBOARD, read_message, write_message
 
 log = logging.getLogger(__name__)
 INPUT_COMMANDS = {"touch", "rotate", "swipe", "pinch", "keyboard", "back", "home", "app_switcher"}
+CLIPBOARD_COMMANDS = {"clipboard_read": "copy", "clipboard_write": "paste"}
 
 
 async def run(source, target, demo, device=None):
@@ -28,10 +29,24 @@ async def run(source, target, demo, device=None):
             header, payload = message
             op, session = header.get("type"), header.get("session")
             try:
-                if payload or type(session) is not int or not 0 < session <= 0xFFFFFFFF:
-                    raise ValueError("expected a positive session ID and an empty command payload")
-                if not isinstance(op, str) or (op not in ("start", "stop") and op not in INPUT_COMMANDS):
+                if type(session) is not int or not 0 < session <= 0xFFFFFFFF:
+                    raise ValueError("expected a positive session ID")
+                if not isinstance(op, str):
                     raise ValueError("unknown command")
+                if op in CLIPBOARD_COMMANDS:
+                    request = header["request"]
+                    if type(request) is not int or not 0 < request <= 0xFFFFFFFFFFFFFFFF:
+                        raise ValueError("expected a positive clipboard request ID")
+                    if type(header[CLIPBOARD_COMMANDS[op]]) is not bool:
+                        raise ValueError("expected a boolean clipboard action")
+                elif op not in INPUT_COMMANDS and op not in ("start", "stop"):
+                    raise ValueError("unknown command")
+                if op == "clipboard_write":
+                    if not 0 < len(payload) <= MAX_CLIPBOARD:
+                        raise ValueError("clipboard text must be between 1 byte and 1 MiB")
+                    header["text"] = payload.decode("utf-8")
+                elif payload:
+                    raise ValueError("unexpected command payload")
                 await backend.command(header)
             except (KeyError, TypeError, ValueError) as exc:
                 await send("error", session=session, stage="protocol", code="bad_command", message=str(exc))

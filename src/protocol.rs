@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 const VERSION: u8 = 1;
 const MAX_HEADER: usize = 64 * 1024;
 pub const MAX_VIDEO: usize = 16 * 1024 * 1024;
+pub const MAX_CLIPBOARD: usize = 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Envelope<T> {
@@ -118,6 +119,18 @@ pub enum Command {
         session: u32,
         usages: Vec<u8>,
     },
+    ClipboardRead {
+        session: u32,
+        request: u64,
+        copy: bool,
+    },
+    ClipboardWrite {
+        session: u32,
+        request: u64,
+        paste: bool,
+        #[serde(skip)]
+        text: String,
+    },
     Back {
         session: u32,
     },
@@ -131,6 +144,15 @@ pub enum Command {
         session: u32,
         direction: &'static str,
     },
+}
+
+impl Command {
+    pub fn payload(&self) -> &[u8] {
+        match self {
+            Self::ClipboardWrite { text, .. } => text.as_bytes(),
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -182,6 +204,13 @@ pub enum Event {
         height: u32,
     },
     Video(Video),
+    Clipboard {
+        session: u32,
+        request: u64,
+        error: Option<String>,
+        #[serde(skip)]
+        text: Option<String>,
+    },
     Error {
         session: Option<u32>,
         stage: String,
@@ -222,5 +251,26 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn clipboard_text_travels_outside_the_header() {
+        let text = "Điện thoại 📝\n".repeat(8192);
+        let command = Command::ClipboardWrite {
+            session: 1,
+            request: 7,
+            paste: true,
+            text: text.clone(),
+        };
+        let mut wire = Vec::new();
+        write(&mut wire, &command, command.payload()).unwrap();
+        let (header, payload) = read::<serde_json::Value>(&mut wire.as_slice(), MAX_CLIPBOARD)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            header,
+            serde_json::json!({"type": "clipboard_write", "session": 1, "request": 7, "paste": true})
+        );
+        assert_eq!(String::from_utf8(payload).unwrap(), text);
     }
 }

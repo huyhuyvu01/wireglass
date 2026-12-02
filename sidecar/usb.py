@@ -15,15 +15,21 @@ from pymobiledevice3.remote.core_device.device_info import DeviceInfoService
 from pymobiledevice3.remote.core_device.display_service import DisplayService, is_media_in_use_error
 from pymobiledevice3.remote.core_device.hid_service import (
     HID_BUTTON_STATE_DOWN, HID_BUTTON_STATE_UP, IndigoHIDService,
-    KEY_LBRACKET, KEY_LEFT_GUI,
+    KEY_C, KEY_LBRACKET, KEY_LEFT_GUI, KEY_V,
     TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE, TouchscreenContact, UniversalHIDServiceService,
 )
 from pymobiledevice3.remote.core_device.orientation_service import OrientationService
+from pymobiledevice3.remote.core_device.pasteboard_service import (
+    POLICY_ALL_PROMISED, POLICY_PROMISE_SECONDARY, SET_REPLY_COMMAND,
+    PasteboardService, _change_id, snapshot_text,
+)
 from pymobiledevice3.remote.core_device.screen_stream import ScreenStreamServer, _SubState
 from pymobiledevice3.remote.tunnel_service import CoreDeviceTunnelProxy
 from pymobiledevice3.remote.userspace_tunnel import TunnelProvider, UserspaceRsdTunnel
 from pymobiledevice3.services.amfi import AmfiService
 from pymobiledevice3.services.cryptexd import CryptexdService
+
+from wire import MAX_CLIPBOARD
 
 log = logging.getLogger(__name__)
 REQUIRED_SERVICES = (
@@ -314,14 +320,48 @@ class Mirror:
             elif self.keyboard_id is not None:
                 await self.hid.send_keyboard(self.keyboard_id)
 
-    async def back(self):
+    async def key_shortcut(self, usage):
         async with asyncio.timeout(5):
             hid, keyboard_id = await self.ensure_keyboard()
             try:
-                await hid.send_keyboard(keyboard_id, (KEY_LEFT_GUI, KEY_LBRACKET))
+                await hid.send_keyboard(keyboard_id, (KEY_LEFT_GUI, usage))
                 await asyncio.sleep(0.05)
             finally:
                 await hid.send_keyboard(keyboard_id)
+
+    def pasteboard_service(self):
+        if PasteboardService.SERVICE_NAME not in self.rsd.peer_info["Services"]:
+            raise SetupError("clipboard_unavailable", "Device clipboard unavailable")
+        return PasteboardService(self.rsd)
+
+    async def read_clipboard(self, copy):
+        async with asyncio.timeout(4), self.pasteboard_service() as service:
+            if copy:
+                before = _change_id(await service.get(data_policy=POLICY_ALL_PROMISED))
+                await self.key_shortcut(KEY_C)
+                for _ in range(8):
+                    await asyncio.sleep(0.075)
+                    reply = await service.get(data_policy=POLICY_PROMISE_SECONDARY)
+                    after = _change_id(reply)
+                    if after is not None and after != before:
+                        break
+                else:
+                    raise SetupError("clipboard_no_copy", "No new device copy")
+            else:
+                reply = await service.get(data_policy=POLICY_PROMISE_SECONDARY)
+            text = snapshot_text(reply)
+            if not text:
+                raise SetupError("clipboard_no_text", "No text in device clipboard")
+            return text
+
+    async def write_clipboard(self, text, paste):
+        async with asyncio.timeout(4):
+            async with self.pasteboard_service() as service:
+                reply = await service.set_text(text)
+                if reply.get("command") != SET_REPLY_COMMAND:
+                    raise SetupError("clipboard_write_failed", "Device clipboard did not accept text")
+            if paste:
+                await self.key_shortcut(KEY_V)
 
     async def dim_display(self, send, session):
         service_available = IndigoHIDService.SERVICE_NAME in self.rsd.peer_info["Services"]
@@ -529,6 +569,8 @@ class UsbBackend:
         elif op == "stop":
             await self.stop()
             await self.send("state", session=session, state="stopped")
+        elif op in ("clipboard_read", "clipboard_write"):
+            await self.transfer_clipboard(header)
         elif self.mirror is None:
             raise SetupError("not_ready", "Wait for the live screen before sending input.")
         elif op == "touch":
@@ -540,7 +582,7 @@ class UsbBackend:
         elif op == "keyboard":
             await self.mirror.keyboard(keyboard_usages(header["usages"]))
         elif op == "back":
-            await self.mirror.back()
+            await self.mirror.key_shortcut(KEY_LBRACKET)
         elif op in ("home", "app_switcher"):
             await self.mirror.press_home(app_switcher=op == "app_switcher")
         elif op == "rotate":
@@ -549,3 +591,24 @@ class UsbBackend:
             async with asyncio.timeout(5):
                 async with OrientationService(self.mirror.rsd) as service:
                     await service.rotate(header["direction"])
+
+    async def transfer_clipboard(self, header):
+        payload, error = b"", None
+        try:
+            if self.mirror is None:
+                raise SetupError("not_ready", "Wait for the live screen")
+            if header["type"] == "clipboard_read":
+                text = await self.mirror.read_clipboard(header["copy"])
+                encoded = text.encode("utf-8")
+                if len(encoded) > MAX_CLIPBOARD:
+                    raise SetupError("clipboard_too_large", "Device clipboard exceeds 1 MiB")
+                payload = encoded
+            else:
+                await self.mirror.write_clipboard(header["text"], header["paste"])
+        except SetupError as exc:
+            error = str(exc)
+        except TimeoutError:
+            error = "Clipboard transfer timed out"
+        except Exception:
+            error = "Could not access device clipboard"
+        await self.send("clipboard", payload, session=header["session"], request=header["request"], error=error)

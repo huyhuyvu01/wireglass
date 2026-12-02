@@ -77,6 +77,58 @@ class NavigationTest(unittest.IsolatedAsyncioTestCase):
                 await self.backend.command({"type": "keyboard", "session": 1, "usages": usages})
         self.mirror.hid.create_keyboard_service.assert_not_awaited()
 
+    async def test_copy_returns_only_the_new_device_clipboard(self):
+        service_name = usb.PasteboardService.SERVICE_NAME
+        self.mirror.rsd.peer_info["Services"][service_name] = {}
+        text = "Điện thoại 📝\n"
+        old = {"pasteboard": {"metadata": {"nonce": "n", "changeCount": 6}}}
+        fresh = {"pasteboard": {
+            "metadata": {"nonce": "n", "changeCount": 7},
+            "items": [{"data": {"public.utf8-plain-text": {"data": text.encode()}}}],
+        }}
+        with (patch.object(usb, "PasteboardService") as factory,
+              patch.object(self.mirror, "key_shortcut") as shortcut,
+              patch.object(asyncio, "sleep")):
+            factory.SERVICE_NAME = service_name
+            service = factory.return_value.__aenter__.return_value
+            service.get = AsyncMock(side_effect=[old, old, fresh])
+            await self.backend.command({"type": "clipboard_read", "session": 1, "request": 7, "copy": True})
+            shortcut.assert_awaited_once_with(usb.KEY_C)
+            self.assertEqual(service.get.await_args_list, [
+                call(data_policy=usb.POLICY_ALL_PROMISED),
+                call(data_policy=usb.POLICY_PROMISE_SECONDARY),
+                call(data_policy=usb.POLICY_PROMISE_SECONDARY),
+            ])
+            self.backend.send.assert_awaited_once_with("clipboard", text.encode(), session=1, request=7, error=None)
+            service.get = AsyncMock(return_value=old)
+            await self.backend.command({"type": "clipboard_read", "session": 1, "request": 8, "copy": True})
+            self.backend.send.assert_awaited_with("clipboard", b"", session=1, request=8, error="No new device copy")
+
+    async def test_paste_waits_until_the_device_accepts_the_text(self):
+        service_name = usb.PasteboardService.SERVICE_NAME
+        self.mirror.rsd.peer_info["Services"][service_name] = {}
+        text = "clipboard\n📝"
+        with patch.object(usb, "PasteboardService") as factory, patch.object(self.mirror, "key_shortcut") as shortcut:
+            factory.SERVICE_NAME = service_name
+            service = factory.return_value.__aenter__.return_value
+            service.set_text = AsyncMock(return_value={"command": "SET_REPLY"})
+
+            async def paste(usage):
+                self.assertEqual(usage, usb.KEY_V)
+                service.set_text.assert_awaited_once_with(text)
+
+            shortcut.side_effect = paste
+            header = {"type": "clipboard_write", "session": 1, "request": 9, "paste": True, "text": text}
+            await self.backend.command(header)
+            shortcut.assert_awaited_once_with(usb.KEY_V)
+            self.backend.send.assert_awaited_once_with("clipboard", b"", session=1, request=9, error=None)
+            service.set_text.return_value = {"command": "ERROR"}
+            await self.backend.command({**header, "request": 10})
+            shortcut.assert_awaited_once_with(usb.KEY_V)
+            self.backend.send.assert_awaited_with(
+                "clipboard", b"", session=1, request=10, error="Device clipboard did not accept text",
+            )
+
     async def test_app_switcher_double_presses_home_without_touching_the_app(self):
         service_name = usb.IndigoHIDService.SERVICE_NAME
         with patch.object(usb, "IndigoHIDService") as factory, patch.object(asyncio, "sleep") as sleep:

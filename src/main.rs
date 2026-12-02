@@ -1,4 +1,5 @@
 mod backend;
+mod clipboard;
 #[cfg(target_os = "linux")]
 mod desktop;
 mod home;

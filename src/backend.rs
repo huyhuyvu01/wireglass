@@ -78,7 +78,7 @@ impl Backend {
         })?;
         let mut input = BufWriter::new(child.stdin.take().expect("piped stdin"));
         let output = BufReader::new(child.stdout.take().expect("piped stdout"));
-        let (commands, outgoing) = mpsc::channel();
+        let (commands, outgoing) = mpsc::channel::<Command>();
         let (wake_sender, wake) = async_channel::bounded(1);
         let mailbox = Arc::new(Mailbox {
             updates: Mutex::default(),
@@ -87,7 +87,7 @@ impl Backend {
         let command_mailbox = mailbox.clone();
         thread::spawn(move || {
             for command in outgoing {
-                if let Err(error) = protocol::write(&mut input, command, &[]) {
+                if let Err(error) = protocol::write(&mut input, &command, command.payload()) {
                     command_mailbox.update(|pending| pending.failure = Some(error.to_string()));
                     break;
                 }
@@ -150,7 +150,7 @@ fn read_backend(
     let mut first_picture = true;
     let mut last_rotation = None;
     let mut hello = false;
-    while let Some((event, payload)) = protocol::read::<Event>(&mut output, MAX_VIDEO)? {
+    while let Some((mut event, payload)) = protocol::read::<Event>(&mut output, MAX_VIDEO)? {
         if !hello {
             ensure!(
                 matches!(&event, Event::Hello { .. }),
@@ -182,7 +182,17 @@ fn read_backend(
             }
             continue;
         }
-        ensure!(payload.is_empty(), "unexpected payload on a control event");
+        if let Event::Clipboard { text, .. } = &mut event {
+            ensure!(
+                payload.len() <= protocol::MAX_CLIPBOARD,
+                "clipboard reply exceeds the size limit"
+            );
+            if !payload.is_empty() {
+                *text = Some(String::from_utf8(payload).context("clipboard reply is not UTF-8")?);
+            }
+        } else {
+            ensure!(payload.is_empty(), "unexpected payload on a control event");
+        }
         let reset = matches!(
             event,
             Event::State {
@@ -197,6 +207,11 @@ fn read_backend(
         if trace {
             match &event {
                 Event::Devices { devices, .. } => eprintln!("USB devices: {}", devices.len()),
+                Event::Clipboard {
+                    session, request, ..
+                } => {
+                    eprintln!("clipboard reply session={session} request={request}");
+                }
                 _ => eprintln!("{event:?}"),
             }
         }
