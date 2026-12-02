@@ -8,19 +8,6 @@
 </head>
 <body>
 <main>
-  <nav class="preview" aria-label="Simulated device and connection">
-    <strong>Preview</strong>
-    <button data-orientation="portrait" aria-pressed="true">Portrait</button>
-    <button data-orientation="landscape" aria-pressed="false">Landscape</button>
-    <select id="sample-device" aria-label="Sample device"><option value="phone">iPhone</option><option value="tablet">iPad</option><option value="long">Long device name</option></select>
-    <select id="sample-state" aria-label="Connection state">
-      <option value="live">Live preview</option><option value="ready">Ready</option><option value="absent">No device</option><option value="discovering" hidden>Scanning USB</option>
-      <option value="trust">Trust prompt</option><option value="trusted">Trust accepted</option>
-      <option value="developer">Developer Mode</option><option value="connecting">Connecting</option>
-      <option value="prepare">Preparing</option><option value="reconnect">USB disconnected</option>
-      <option value="busy">Screen busy</option><option value="service">USB service offline</option><option value="dim-failed">Dimming timed out</option>
-    </select>
-  </nav>
   <div class="workspace">
     <section class="window" aria-label="Wireglass">
       <header class="titlebar">
@@ -89,7 +76,7 @@
                 <div id="sample-photo" class="sample-photo">
                   <img id="photo" class="sample-image" src="assets/iceberg.webp" alt="Iceberg Lake with snow and mountains" draggable="false">
                   <div class="sample-actions"><button tabindex="-1" id="photo-library">‹ Library</button><button tabindex="-1" id="photo-save" aria-pressed="false">Save</button></div>
-                  <div class="sample-label"><strong id="photo-title">Iceberg Lake</strong><small id="photo-subtitle">Glacier National Park</small></div>
+                  <div class="sample-label" id="photo-details" hidden><strong id="photo-title">Iceberg Lake</strong><small id="photo-subtitle">Glacier National Park</small></div>
                   <div class="sample-tabs"><button tabindex="-1" data-photo="lake" aria-pressed="true">Photo</button><button tabindex="-1" data-photo="info" aria-pressed="false">Info</button><button tabindex="-1" data-photo="saved" aria-pressed="false">Saved</button></div>
                 </div>
                 <section id="sample-library" class="sample-alt library-sample" aria-label="Photo library" hidden>
@@ -197,7 +184,22 @@
     </section>
 
   </div>
-  <p class="credit">Sample image <a href="https://npgallery.nps.gov/AssetDetail/d349dce6-ceb6-4928-a9ad-ceb899873086">NPS / David Restivo</a>.</p>
+  <details class="preview">
+    <summary>Prototype controls</summary>
+    <nav class="preview-options" aria-label="Simulated device and connection">
+      <button data-orientation="portrait" aria-pressed="true">Portrait</button>
+      <button data-orientation="landscape" aria-pressed="false">Landscape</button>
+      <select id="sample-device" aria-label="Sample device"><option value="phone">iPhone</option><option value="tablet">iPad</option><option value="long">Long device name</option></select>
+      <select id="sample-state" aria-label="Connection state">
+        <option value="live">Live preview</option><option value="ready">Ready</option><option value="absent">No device</option><option value="discovering" hidden>Scanning USB</option>
+        <option value="trust">Trust prompt</option><option value="trusted">Trust accepted</option>
+        <option value="developer">Developer Mode</option><option value="connecting">Connecting</option>
+        <option value="prepare">Preparing</option><option value="reconnect">USB disconnected</option>
+        <option value="busy">Screen busy</option><option value="service">USB service offline</option><option value="dim-failed">Dimming timed out</option>
+      </select>
+    </nav>
+    <p class="credit">Sample image <a href="https://npgallery.nps.gov/AssetDetail/d349dce6-ceb6-4928-a9ad-ceb899873086">NPS / David Restivo</a>.</p>
+  </details>
 </main>
 <script src="wireglass-preview.js"></script>
 </body>

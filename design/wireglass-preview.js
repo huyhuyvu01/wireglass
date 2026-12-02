@@ -82,6 +82,7 @@ function showPhoto(selected) {
   }
   $('photo-title').textContent = title
   $('photo-subtitle').textContent = subtitle
+  $('photo-details').hidden = selected !== 'info' && selected !== 'saved'
   for(const item of document.querySelectorAll('[data-photo]')){
     item.setAttribute('aria-pressed',String(item.dataset.photo === selected))
   }
@@ -440,12 +441,14 @@ function alignPopup() {
   const setupSettings = mirror.hidden && panel.id === 'settings'
   const deckPanel = panel.id === 'stream' || panel.id === 'settings' && !setupSettings
   if(deckPanel){
-    const gap = $('settings-button').getBoundingClientRect().left-$('stream-button').getBoundingClientRect().right
-    const deckWidth = Math.min(254,Math.floor(gap)-10)
+    const toolsStart = $('stream-button').getBoundingClientRect().left
+    const gap = toolsStart-$('rail').getBoundingClientRect().right
+    const deckWidth = Math.min(264,Math.floor(gap)-10)
     if(deckWidth>=212){
       panel.setAttribute('data-in-deck','')
       panel.removeAttribute('data-anchored')
       panel.style.setProperty('--panel-width',deckWidth+'px')
+      panel.style.setProperty('--panel-deck-offset',anchor.right-toolsStart+5+'px')
       stage.removeAttribute('data-panel-edge')
       return
     }
