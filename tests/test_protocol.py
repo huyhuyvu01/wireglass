@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "sidecar"))
 from wire import read_message, write_message
 
 
-def hevc_keyframe(width, height, banner=False, padding=(0, 0)):
+def hevc_keyframe(width, height, banner=False, padding=(0, 0), noisy_padding=False):
     encoder = av.CodecContext.create("libx265", "w")
     encoder.width, encoder.height = width, height
     encoder.pix_fmt = "yuv420p"
@@ -29,6 +29,10 @@ def hevc_keyframe(width, height, banner=False, padding=(0, 0)):
     right, bottom = padding
     image.paste((0, 0, 0), (width - right, 0, width, height))
     image.paste((0, 0, 0), (0, height - bottom, width, height))
+    if noisy_padding:
+        # A few nonblack samples in the padding, like the spill seen during motion.
+        image.paste((60, 54, 48), (width - right, height // 2 - 16, width, height // 2 + 16))
+        image.paste((60, 54, 48), (width // 2 - 16, height - bottom, width // 2 + 16, height))
     if banner:
         draw = ImageDraw.Draw(image)
         draw.rounded_rectangle((width // 6, height // 10, width * 5 // 6, height // 5),
@@ -192,6 +196,28 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual((picture["width"], picture["height"]), (656, 320))
         sample = picture["width"] // 2 * 4
         self.assertEqual(pixels[sample:sample + 3], b"\0\0\0")
+
+    def test_landscape_padding_does_not_flash_when_motion_adds_edge_noise(self):
+        decoder = Peer("decode.py")
+        self.addCleanup(decoder.close)
+        full = hevc_keyframe(1280, 2768)
+        padded = hevc_keyframe(1280, 2768, padding=(16, 40))
+        moving = hevc_keyframe(1280, 2768, banner=True, padding=(16, 40), noisy_padding=True)
+        for sequence, packet in enumerate([full, padded, moving, padded, full]):
+            with self.subTest(sequence=sequence):
+                write_message(decoder.process.stdin, {
+                    "type": "video", "session": 1, "epoch": 1, "codec": "hevc",
+                    "rotation": -90, "display_width": 1284, "display_height": 2778,
+                    "received_us": sequence,
+                }, packet)
+                picture, pixels = decoder.until("picture")
+                decoder.until("decoded")
+                self.assertEqual((picture["display_width"], picture["display_height"]), (2778, 1284))
+                width, height = picture["width"], picture["height"]
+                top = width // 3 * 4
+                right = (height // 3 * width + width - 1) * 4
+                self.assertGreater(pixels[top + 1], 24, "top edge shows padding")
+                self.assertGreater(pixels[right + 1], 24, "right edge shows padding")
 
 
 if __name__ == "__main__":

@@ -13,21 +13,32 @@ MAX_EDGE = 1600
 
 
 def unpadded_extent(luma, extent, stride, cross_extent, cross_stride):
-    # A notification can change the encoded dimensions and leave more than one
-    # block of padding. Limit the scan relative to the current frame size.
-    # Require a bright boundary so a dark frame or a wide black border stays intact.
+    # Scan only for thin padding so a wide black border stays intact. Ignore
+    # a few nonblack samples on each line, which can appear during motion.
     limit = extent // 32
     margin = cross_extent // 8
     start = margin * cross_stride
     stop = (cross_extent - margin) * cross_stride
-    step = max(1, (cross_extent - 2 * margin) // 24) * cross_stride
-    for padding in range(limit + 1):
+    step = max(1, (cross_extent - 2 * margin) // 48) * cross_stride
+
+    def edge_samples(padding):
         edge = (extent - 1 - padding) * stride
-        samples = luma[edge + start:edge + stop:step]
-        if max(samples) > 22:
-            if padding >= 3 and sum(value >= 32 for value in samples) * 4 >= len(samples):
-                return extent - padding
+        return luma[edge + start:edge + stop:step]
+
+    for padding in range(limit + 1):
+        samples = edge_samples(padding)
+        if sum(value > 22 for value in samples) * 8 > len(samples):
             break
+    else:
+        return extent
+
+    # Check just inside the boundary as well. A transition softened by the
+    # encoder may not reach full contrast on the first nonblack line.
+    if padding >= 3:
+        for inset in range(padding, padding + 4):
+            samples = edge_samples(inset)
+            if sum(value >= 32 for value in samples) * 4 >= len(samples):
+                return extent - padding
     return extent
 
 
