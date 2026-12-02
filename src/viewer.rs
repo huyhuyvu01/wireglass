@@ -24,6 +24,7 @@ use std::{
 const OUTER_MARGIN: f32 = 12.;
 const TOOLBAR_HEIGHT: f32 = 40.;
 const HINT_HEIGHT: f32 = 18.;
+const SETTINGS_SPACE: f32 = 140.;
 const MIN_WIDTH: f32 = 256.;
 const MIN_HEIGHT: f32 = 220.;
 
@@ -42,6 +43,12 @@ struct EdgePress {
     moved: bool,
 }
 
+#[derive(Clone, Copy)]
+struct SettingsResize {
+    original: Size<Pixels>,
+    expanded: Size<Pixels>,
+}
+
 pub struct Viewer {
     commands: mpsc::Sender<Command>,
     demo: bool,
@@ -57,12 +64,14 @@ pub struct Viewer {
     screen: Rc<Cell<Option<Screen>>>,
     contact: Option<Contact>,
     settings_open: bool,
+    settings_resize: Option<SettingsResize>,
     hover_hint: Option<&'static str>,
     focus: FocusHandle,
     settings_focus: FocusHandle,
     pending_zoom: Option<(Point<Pixels>, f32)>,
     zoom_scheduled: bool,
     _activation: Subscription,
+    _window_bounds: Subscription,
     _preferences: Subscription,
 }
 
@@ -127,6 +136,7 @@ impl Viewer {
             screen: Rc::new(Cell::new(None)),
             contact: None,
             settings_open: false,
+            settings_resize: None,
             hover_hint: None,
             focus,
             settings_focus: cx.focus_handle(),
@@ -135,6 +145,20 @@ impl Viewer {
             _activation: cx.observe_window_activation(window, |view, window, _| {
                 if !window.is_window_active() {
                     view.cancel_contact();
+                }
+            }),
+            _window_bounds: cx.observe_window_bounds(window, |view, window, _| {
+                // Keep the user's chosen size if they resize or maximize with Settings open.
+                if let Some(resize) = view.settings_resize {
+                    let current = window.viewport_size();
+                    let at_original = same_size(current, resize.original);
+                    let at_expanded = same_size(current, resize.expanded);
+                    if window.is_fullscreen()
+                        || window.is_maximized()
+                        || !(at_expanded || (view.settings_open && at_original))
+                    {
+                        view.settings_resize = None;
+                    }
                 }
             }),
             _preferences: cx.observe_global::<Preferences>(|view, cx| {
@@ -250,7 +274,11 @@ impl Viewer {
     }
 
     fn resize_for_rotation(&self, display_size: (u32, u32), window: &mut Window, cx: &App) {
-        let old = window.viewport_size();
+        let viewport = window.viewport_size();
+        let old = size(
+            viewport.width,
+            viewport.height - self.settings_extra(window),
+        );
         let long_side = (f32::from(old.width) - horizontal_chrome(self.tablet))
             .max(f32::from(old.height) - vertical_chrome(self.tablet));
         let limit = window.display(cx).map(|display| {
@@ -473,16 +501,63 @@ impl Viewer {
         }
     }
 
-    fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+    fn settings_extra(&self, window: &Window) -> Pixels {
+        // Reserve the added space until the window manager applies the restore size.
+        let current = window.viewport_size();
+        self.settings_resize
+            .filter(|resize| same_size(current, resize.expanded))
+            .map_or(px(0.), |resize| current.height - resize.original.height)
+    }
+
+    fn settings_resize_for(&self, window: &Window, cx: &App) -> Option<SettingsResize> {
+        // Wayland does not expose the window's actual desktop coordinates.
+        if window.is_maximized() || window.is_fullscreen() || cx.compositor_name() == "Wayland" {
+            return None;
+        }
+        let original = window.viewport_size();
+        let extra = settings_space(original.width);
+        let room = window.display(cx)?.visible_bounds().bottom() - window.bounds().bottom();
+        if room < extra {
+            return None;
+        }
+        let stage = Bounds::new(
+            point(px(0.), px(0.)),
+            size(
+                original.width,
+                original.height - px(TOOLBAR_HEIGHT + HINT_HEIGHT),
+            ),
+        );
+        let screen = fitted_display(stage, self.picture.display_size, self.tablet);
+        let gutter = stage.bottom() - screen.bottom() - px(bezel(self.tablet));
+        if self.input_error.is_none() && gutter >= extra {
+            return None;
+        }
+        Some(SettingsResize {
+            original,
+            expanded: size(original.width, original.height + extra),
+        })
+    }
+
+    fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_contact();
         self.settings_open = !self.settings_open;
         self.hover_hint = None;
+        if self.settings_open {
+            self.settings_resize = self
+                .settings_resize
+                .or_else(|| self.settings_resize_for(window, cx));
+            if let Some(resize) = self.settings_resize {
+                window.resize(resize.expanded);
+            }
+        } else if let Some(resize) = self.settings_resize {
+            window.resize(resize.original);
+        }
         cx.notify();
     }
 
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_focus.focus(window, cx);
-        self.toggle_settings(cx);
+        self.toggle_settings(window, cx);
     }
 
     fn key_down(
@@ -523,7 +598,7 @@ impl Viewer {
             MirrorAction::Forward => self.navigate(Edge::Right, None),
             MirrorAction::RotateLeft => self.rotate("left"),
             MirrorAction::RotateRight => self.rotate("right"),
-            MirrorAction::Settings => self.toggle_settings(cx),
+            MirrorAction::Settings => self.toggle_settings(window, cx),
             MirrorAction::Disconnect => {
                 self.cancel_contact();
                 window.remove_window();
@@ -709,10 +784,27 @@ impl Viewer {
             )
     }
 
-    fn footer(&self, window: &Window, cx: &Context<Self>) -> Div {
+    fn footer(&self, height: Pixels, cx: &Context<Self>) -> Div {
         div()
             .w_full()
             .flex_none()
+            .children(self.input_error.as_ref().map(|message| {
+                div().flex().justify_center().px_3().pb_2().child(
+                    div()
+                        .id("mirror-warning")
+                        .w(px(300.))
+                        .max_w_full()
+                        .max_h(height * 0.25)
+                        .overflow_y_scroll()
+                        .p_3()
+                        .text_center()
+                        .text_size(px(12.))
+                        .text_color(rgb(0xffd491))
+                        .bg(rgb(DARK.ground))
+                        .rounded(px(12.))
+                        .child(message.clone()),
+                )
+            }))
             .child(self.toolbar(cx))
             .child(
                 div()
@@ -730,42 +822,43 @@ impl Viewer {
                             .child(hint)
                     })),
             )
-            .when(self.settings_open || self.input_error.is_some(), |footer| {
-                footer.child(
-                    div()
-                        .id("mirror-details")
-                        .max_h(window.viewport_size().height * 0.42)
-                        .overflow_y_scroll()
-                        .px_3()
-                        .pb_3()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .gap_2()
-                                .when(self.settings_open, |details| {
-                                    details.child(ui::settings_panel(&DARK, cx).with_animation(
-                                        "settings-fade",
-                                        Animation::new(Duration::from_millis(200)),
-                                        |panel, progress| panel.opacity(progress),
-                                    ))
-                                })
-                                .children(self.input_error.as_ref().map(|message| {
-                                    div()
-                                        .w(px(300.))
-                                        .max_w_full()
-                                        .p_3()
-                                        .text_center()
-                                        .text_size(px(12.))
-                                        .text_color(rgb(0xffd491))
-                                        .bg(rgb(DARK.ground))
-                                        .rounded(px(12.))
-                                        .child(message.clone())
-                                })),
-                        ),
-                )
-            })
+    }
+
+    fn settings_panel(&self, viewport: Size<Pixels>, extra: Pixels, cx: &App) -> Div {
+        let controls = px(TOOLBAR_HEIGHT + HINT_HEIGHT);
+        let max_height = if extra > px(0.) {
+            extra - px(8.)
+        } else {
+            // Leave part of the mirror visible in a compact window. The panel can scroll.
+            (viewport.height - controls - px(44.))
+                .max(px(0.))
+                .min(settings_space(viewport.width) - px(8.))
+        };
+        let wrapper = div()
+            .absolute()
+            .left_3()
+            .right_3()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id("mirror-settings")
+                    .occlude()
+                    .max_w_full()
+                    .max_h(max_height)
+                    .overflow_y_scroll()
+                    .child(ui::settings_panel(&DARK, cx))
+                    .with_animation(
+                        "settings-fade",
+                        Animation::new(Duration::from_millis(200)),
+                        |panel, progress| panel.opacity(progress),
+                    ),
+            );
+        if extra > px(0.) {
+            wrapper.top(viewport.height - extra)
+        } else {
+            wrapper.bottom(controls + px(8.))
+        }
     }
 }
 
@@ -782,6 +875,8 @@ enum MirrorAction {
 
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let extra = self.settings_extra(window);
+        let viewport = window.viewport_size();
         div()
             .size_full()
             .relative()
@@ -791,7 +886,8 @@ impl Render for Viewer {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .child(self.stage(cx))
-            .child(self.footer(window, cx))
+            .child(self.footer(viewport.height - extra, cx))
+            .child(div().flex_none().h(extra))
             .child(
                 div()
                     .id("drag")
@@ -807,6 +903,9 @@ impl Render for Viewer {
                     }),
             )
             .children(resize_handles())
+            .when(self.settings_open, |root| {
+                root.child(self.settings_panel(viewport, extra, cx))
+            })
     }
 }
 
@@ -849,6 +948,15 @@ fn resize_handles() -> [Div; 4] {
                 window.start_window_resize(ResizeEdge::Bottom)
             }),
     ]
+}
+
+fn same_size(a: Size<Pixels>, b: Size<Pixels>) -> bool {
+    f32::from(a.width - b.width).abs() <= 1. && f32::from(a.height - b.height).abs() <= 1.
+}
+
+fn settings_space(width: Pixels) -> Pixels {
+    // Reserve up to one extra line per description when the panel is narrow.
+    px(SETTINGS_SPACE + if width < px(324.) { 34. } else { 0. })
 }
 
 fn bezel(tablet: bool) -> f32 {
