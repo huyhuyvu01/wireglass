@@ -89,6 +89,15 @@ pub enum Touch {
 
 pub type TouchPath = [(u16, u16); 2];
 
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Power {
+    Press,
+    Down,
+    Up,
+    Cancel,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
@@ -142,6 +151,10 @@ pub enum Command {
     },
     AppSwitcher {
         session: u32,
+    },
+    Power {
+        session: u32,
+        phase: Power,
     },
     Rotate {
         session: u32,

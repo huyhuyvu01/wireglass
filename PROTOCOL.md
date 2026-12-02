@@ -24,6 +24,7 @@ Every header is an object with integer `v: 1` and a string `type`. The header li
 | `back` | `session`. Sends Command+[ through the device's virtual keyboard. The foreground app decides how to handle the shortcut. |
 | `home` | `session`. Requests the system Home action through the device's button service. |
 | `app_switcher` | `session`. Opens the system App Switcher via a double press through the device's Home control. |
+| `power` | `session` and `phase` (`press`, `down`, `up`, or `cancel`). Sends a short Power press or holds the native button between `down` and `up`. `cancel` ends an interrupted hold. |
 | `rotate` | `session`, `direction` (`left` or `right`). Requests a device rotation. Observe the resulting display updates to determine what was applied. |
 
 ## Events

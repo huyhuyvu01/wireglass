@@ -14,7 +14,7 @@ In **Settings**, enable **Mouse wheel zoom** to send two-finger gestures over th
 
 Enable **Dim on connect** in **Settings** to lower the device screen to minimum brightness when a USB mirror goes live. It starts off, saves across launches, and applies to the next session you start and its automatic USB reconnects. Wireglass holds the device's Brightness Down key for four seconds without locking it. You can raise brightness again in the device's Control Center.
 
-Keep the device awake while playing. Locking it puts the physical screen to sleep and interrupts USB mirroring.
+Click **Power** in the mirror toolbar to send a short side-button press. Press and hold it for the device's native long-press action, then release it. Locking the device can pause video. Power presses require an active USB control connection.
 
 ## Ubuntu
 

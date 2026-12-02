@@ -171,6 +171,53 @@ class NavigationTest(unittest.IsolatedAsyncioTestCase):
             ])
         self.mirror.hid.send_touchscreen.assert_not_awaited()
 
+    async def test_power_press_sends_one_short_button_press_without_video(self):
+        self.mirror.stream._active_service = None
+        self.mirror.service_id = None
+        service_name = usb.IndigoHIDService.SERVICE_NAME
+        with patch.object(usb, "IndigoHIDService") as factory, patch.object(asyncio, "sleep") as pause:
+            factory.SERVICE_NAME = service_name
+            service = factory.return_value = AsyncMock()
+            await self.backend.command({"type": "power", "session": 1, "phase": "press"})
+            self.assertEqual(service.send_button.await_args_list, [
+                call(0x0C, 0x30, usb.HID_BUTTON_STATE_DOWN),
+                call(0x0C, 0x30, usb.HID_BUTTON_STATE_UP),
+            ])
+            self.assertGreater(pause.await_args.args[0], 0)
+            service.close.assert_awaited_once()
+
+    async def test_power_hold_stays_down_until_the_release_on_the_same_connection(self):
+        service_name = usb.IndigoHIDService.SERVICE_NAME
+        with patch.object(usb, "IndigoHIDService") as factory:
+            factory.SERVICE_NAME = service_name
+            service = factory.return_value = AsyncMock()
+            command = {"type": "power", "session": 1, "phase": "down"}
+            await self.backend.command(command)
+            await self.backend.command(command)
+            service.send_button.assert_awaited_once_with(0x0C, 0x30, usb.HID_BUTTON_STATE_DOWN)
+            service.close.assert_not_awaited()
+            await self.backend.command({**command, "phase": "up"})
+            await self.backend.command({**command, "phase": "up"})
+            self.assertEqual(service.send_button.await_args_list, [
+                call(0x0C, 0x30, usb.HID_BUTTON_STATE_DOWN),
+                call(0x0C, 0x30, usb.HID_BUTTON_STATE_UP),
+            ])
+            service.close.assert_awaited_once()
+
+    async def test_closing_mirror_cancels_a_held_power_button(self):
+        self.mirror.stream._active_service = None
+        service_name = usb.IndigoHIDService.SERVICE_NAME
+        with patch.object(usb, "IndigoHIDService") as factory:
+            factory.SERVICE_NAME = service_name
+            service = factory.return_value = AsyncMock()
+            await self.backend.command({"type": "power", "session": 1, "phase": "down"})
+            await self.mirror.close()
+            self.assertEqual(service.send_button.await_args_list, [
+                call(0x0C, 0x30, usb.HID_BUTTON_STATE_DOWN),
+                call(0x0C, 0x30, usb.HID_BUTTON_STATE_CANCELED),
+            ])
+            service.close.assert_awaited_once()
+
     async def test_pinch_moves_two_fingers_and_releases_both(self):
         hid = self.mirror.hid
         hid.multi_drag.side_effect = usb.UniversalHIDServiceService.multi_drag.__get__(hid)

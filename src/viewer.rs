@@ -4,7 +4,7 @@ use crate::{
     home::Home,
     input::{Edge, Screen, wheel_steps},
     keyboard::Keyboard,
-    protocol::{Command, Device, Event, State, Touch},
+    protocol::{Command, Device, Event, Power, State, Touch},
     ui::{self, DARK, Preferences},
 };
 use gpui::{
@@ -59,6 +59,7 @@ pub struct Viewer {
     blurred: Option<Arc<RenderImage>>,
     screen: Rc<Cell<Option<Screen>>>,
     contact: Option<Contact>,
+    power_held: bool,
     settings_open: bool,
     hover_hint: Option<&'static str>,
     focus: FocusHandle,
@@ -114,6 +115,7 @@ impl Viewer {
         cx.on_release(move |view, cx| {
             view.cancel_contact();
             view.release_keys();
+            view.finish_power(Power::Cancel);
             home.update(cx, |home, cx| home.end_session(&serial, session, cx));
         })
         .detach();
@@ -143,6 +145,7 @@ impl Viewer {
             blurred: None,
             screen: Rc::new(Cell::new(None)),
             contact: None,
+            power_held: false,
             settings_open: false,
             hover_hint: None,
             focus,
@@ -152,11 +155,13 @@ impl Viewer {
             clipboard: ClipboardBridge::default(),
             pending_zoom: None,
             zoom_scheduled: false,
-            _activation: cx.observe_window_activation(window, |view, window, _| {
+            _activation: cx.observe_window_activation(window, |view, window, cx| {
                 if !window.is_window_active() {
                     view.cancel_contact();
                     view.release_keys();
+                    view.finish_power(Power::Cancel);
                     view.clipboard.release_shortcuts();
+                    cx.notify();
                 }
             }),
             _keyboard_blur: keyboard_blur,
@@ -185,6 +190,7 @@ impl Viewer {
                         self.geometry = None;
                         self.cancel_contact();
                         self.release_keys();
+                        self.finish_power(Power::Cancel);
                         self.clipboard = ClipboardBridge::default();
                         self.input_error = None;
                         self.screen.set(None);
@@ -218,6 +224,7 @@ impl Viewer {
                     self.input_error = Some(message);
                     self.cancel_contact();
                     self.release_keys();
+                    self.finish_power(Power::Cancel);
                 }
                 Event::Clipboard {
                     session,
@@ -312,6 +319,29 @@ impl Viewer {
             x,
             y,
         });
+    }
+
+    fn send_power(&self, phase: Power) {
+        self.send(Command::Power {
+            session: self.session,
+            phase,
+        });
+    }
+
+    fn begin_power(&mut self, cx: &mut Context<Self>) {
+        if self.ready && !self.demo && !self.power_held {
+            self.cancel_contact();
+            self.release_keys();
+            self.power_held = true;
+            self.send_power(Power::Down);
+            cx.notify();
+        }
+    }
+
+    fn finish_power(&mut self, phase: Power) {
+        if std::mem::take(&mut self.power_held) {
+            self.send_power(phase);
+        }
     }
 
     fn cancel_contact(&mut self) {
@@ -543,6 +573,12 @@ impl Viewer {
     ) {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
+        if key == "escape" && self.power_held {
+            self.finish_power(Power::Cancel);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if key == "f6" && !modifiers.modified() && !self.demo && !self.settings_open {
             if !event.is_held {
                 if self.mirror_focus.is_focused(window) {
@@ -665,6 +701,11 @@ impl Viewer {
             MirrorAction::Home => self.navigate(Edge::Bottom),
             MirrorAction::Forward => self.navigate(Edge::Right),
             MirrorAction::AppSwitcher => self.open_app_switcher(),
+            MirrorAction::Power => {
+                if self.ready && !self.demo && !self.power_held {
+                    self.send_power(Power::Press);
+                }
+            }
             MirrorAction::RotateLeft => self.rotate("left"),
             MirrorAction::RotateRight => self.rotate("right"),
             MirrorAction::Settings => self.toggle_settings(cx),
@@ -788,6 +829,33 @@ impl Viewer {
                 }
             }));
         }
+        if matches!(action, MirrorAction::Power) {
+            return button
+                .when(self.power_held, |button| button.bg(rgba(0xffffff30)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|view, _, _, cx| view.begin_power(cx)),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|view, _, _, cx| {
+                        view.finish_power(Power::Up);
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|view, _, _, cx| {
+                        view.finish_power(Power::Up);
+                        cx.notify();
+                    }),
+                )
+                .on_click(cx.listener(|view, event: &gpui::ClickEvent, window, cx| {
+                    if event.is_keyboard() {
+                        view.perform(MirrorAction::Power, window, cx);
+                    }
+                }));
+        }
         ui::activate(button, move |window, cx| {
             let _ = view.update(cx, |view, cx| view.perform(action, window, cx));
         })
@@ -806,8 +874,9 @@ impl Viewer {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(px(1.))
                     .p(px(2.))
+                    .px(px(1.))
                     .border_1()
                     .border_color(rgba(0xffffff35))
                     .rounded_full()
@@ -839,6 +908,13 @@ impl Viewer {
                         "rotate",
                         "Rotate · Ctrl+Shift+← / →",
                         self.ready,
+                        cx,
+                    ))
+                    .child(self.mini_button(
+                        MirrorAction::Power,
+                        "power",
+                        "Power · Click or hold",
+                        navigate,
                         cx,
                     ))
                     .child(div().mx(px(3.)).w(px(1.)).h(px(16.)).bg(rgba(0xffffff29)))
@@ -953,6 +1029,7 @@ enum MirrorAction {
     Home,
     Forward,
     AppSwitcher,
+    Power,
     RotateLeft,
     RotateRight,
     Settings,

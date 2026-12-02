@@ -14,7 +14,7 @@ from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.remote.core_device.device_info import DeviceInfoService
 from pymobiledevice3.remote.core_device.display_service import DisplayService, is_media_in_use_error
 from pymobiledevice3.remote.core_device.hid_service import (
-    HID_BUTTON_STATE_DOWN, HID_BUTTON_STATE_UP, IndigoHIDService,
+    HID_BUTTON_STATE_CANCELED, HID_BUTTON_STATE_DOWN, HID_BUTTON_STATE_UP, IndigoHIDService,
     KEY_A, KEY_C, KEY_LBRACKET, KEY_LEFT_GUI, KEY_V,
     TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE, TouchscreenContact, UniversalHIDServiceService,
 )
@@ -42,6 +42,8 @@ DEVELOPER_MODE = (
 )
 CONSUMER_PAGE = 0x0C
 CONSUMER_MENU = 0x40
+CONSUMER_POWER = 0x30
+MIN_POWER_PRESS_SECONDS = 0.05
 # Apple Accessory Design Guidelines, table 14-3.
 BRIGHTNESS_DOWN = 0x70
 DIM_HOLD_SECONDS = 4
@@ -158,6 +160,9 @@ class Mirror:
         self.service_id = None
         self.keyboard_id = None
         self.contact = None
+        self.power_hold = None
+        self.power_lock = asyncio.Lock()
+        self.power_closed = False
 
     async def video(self, send, session, metalive, dim_on_connect=False):
         tasks = []
@@ -306,6 +311,54 @@ class Mirror:
                 await asyncio.sleep(HOME_DOUBLE_PRESS_GAP)
                 await press_consumer_button(service, CONSUMER_MENU)
 
+    async def power_button(self, phase):
+        if phase not in ("press", "down", "up", "cancel"):
+            raise ValueError("invalid power phase")
+        async with self.power_lock, asyncio.timeout(5):
+            if phase in ("up", "cancel"):
+                await self.release_power(phase == "cancel")
+                return
+            if self.power_hold is not None or self.power_closed:
+                return
+            if IndigoHIDService.SERVICE_NAME not in self.rsd.peer_info["Services"]:
+                raise SetupError("power_unavailable", "The device does not provide power button control.")
+            service = IndigoHIDService(self.rsd)
+            try:
+                await service.connect()
+                self.power_hold = (service, time.monotonic())
+                await service.send_button(CONSUMER_PAGE, CONSUMER_POWER, HID_BUTTON_STATE_DOWN)
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    if self.power_hold is None:
+                        await asyncio.wait_for(service.close(), timeout=0.5)
+                    else:
+                        await asyncio.wait_for(self.release_power(canceled=True), timeout=0.5)
+                raise
+            self.power_hold = (service, time.monotonic())
+            if phase == "press":
+                await self.release_power(canceled=False)
+
+    async def release_power(self, canceled):
+        hold, self.power_hold = self.power_hold, None
+        if hold is None:
+            return
+        service, started = hold
+        try:
+            if not canceled:
+                await asyncio.sleep(max(0, MIN_POWER_PRESS_SECONDS - (time.monotonic() - started)))
+            state = HID_BUTTON_STATE_CANCELED if canceled else HID_BUTTON_STATE_UP
+            await service.send_button(CONSUMER_PAGE, CONSUMER_POWER, state)
+        except BaseException:
+            if not canceled:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(
+                        service.send_button(CONSUMER_PAGE, CONSUMER_POWER, HID_BUTTON_STATE_CANCELED),
+                        timeout=0.5,
+                    )
+            raise
+        finally:
+            await service.close()
+
     async def ensure_keyboard(self):
         await self.ensure_hid()
         hid = self.hid
@@ -386,6 +439,9 @@ class Mirror:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(coro, timeout=2)
 
+        self.power_closed = True
+        with contextlib.suppress(Exception):
+            await self.power_button("cancel")
         if self.hid is not None:
             if self.contact is not None:
                 await bounded(self.touch("cancel", *self.contact[:2]))
@@ -576,6 +632,11 @@ class UsbBackend:
             await self.send("state", session=session, state="stopped")
         elif op in ("clipboard_read", "clipboard_write"):
             await self.transfer_clipboard(header)
+        elif op == "power":
+            if self.mirror is not None:
+                await self.mirror.power_button(header["phase"])
+            elif header["phase"] not in ("up", "cancel"):
+                raise SetupError("not_ready", "Wait for the USB connection before using Power.")
         elif self.mirror is None:
             raise SetupError("not_ready", "Wait for the live screen before sending input.")
         elif op == "touch":
