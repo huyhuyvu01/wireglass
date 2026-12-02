@@ -89,7 +89,7 @@ impl Viewer {
             titlebar: None,
             window_decorations: Some(WindowDecorations::Client),
             window_background: WindowBackgroundAppearance::Transparent,
-            app_id: Some("io.wireglass.desktop".into()),
+            app_id: Some(crate::APP_ID.into()),
             ..Default::default()
         }
     }

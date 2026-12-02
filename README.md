@@ -25,6 +25,8 @@ cargo build --locked
 cargo run --locked
 ```
 
+Run `./target/debug/wireglass --install-launcher` after building to add Wireglass and its icon to your desktop's application menu.
+
 Plug in the device with a USB data cable and unlock it. On Ubuntu, attachment typically starts `usbmuxd`. If the device picker stays empty, check `lsusb -d 05ac:`, `systemctl status usbmuxd` and `test -S /var/run/usbmuxd`. The app and sidecar run as your normal user.
 
 ## Windows

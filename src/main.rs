@@ -1,4 +1,6 @@
 mod backend;
+#[cfg(target_os = "linux")]
+mod desktop;
 mod home;
 mod input;
 mod protocol;
@@ -11,6 +13,8 @@ use gpui::{
     App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
 
+const APP_ID: &str = "io.wireglass.desktop";
+
 fn main() -> Result<()> {
     let mut demo = false;
     let mut trace = false;
@@ -18,8 +22,12 @@ fn main() -> Result<()> {
         match arg.as_str() {
             "--demo" => demo = true,
             "--trace" => trace = true,
+            #[cfg(target_os = "linux")]
+            "--install-launcher" => return desktop::install_launcher(),
             "-h" | "--help" => {
                 println!("wireglass [--demo] [--trace]");
+                #[cfg(target_os = "linux")]
+                println!("wireglass --install-launcher");
                 return Ok(());
             }
             _ => bail!("unknown option {arg}"),
@@ -39,7 +47,7 @@ fn main() -> Result<()> {
                         title: Some("Wireglass".into()),
                         ..Default::default()
                     }),
-                    app_id: Some("io.wireglass.desktop".into()),
+                    app_id: Some(APP_ID.into()),
                     ..Default::default()
                 },
                 |window, cx| cx.new(|cx| home::Home::new(demo, trace, window, cx)),
