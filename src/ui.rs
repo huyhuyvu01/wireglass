@@ -255,11 +255,13 @@ impl Render for Tooltip {
     }
 }
 
+pub const SETTINGS_PANEL_WIDTH: f32 = 300.;
+
 pub fn settings_panel(theme: &'static Palette, cx: &App) -> Div {
     let preferences = cx.global::<Preferences>();
     let settings = &preferences.settings;
     div()
-        .w(px(300.))
+        .w(px(SETTINGS_PANEL_WIDTH))
         .max_w_full()
         .p(px(6.))
         .bg(rgb(theme.ground))
