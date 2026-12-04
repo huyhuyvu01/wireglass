@@ -38,7 +38,7 @@ struct AppLogo {
     image: OnceLock<Option<Arc<RenderImage>>>,
 }
 
-pub const BLUE_LOGO_SVG: &[u8] = include_bytes!("../design/logo/wireglass-icon.svg");
+pub const BLUE_LOGO_SVG: &[u8] = include_bytes!("../assets/wireglass-icon.svg");
 
 static BLUE_LOGO: AppLogo = AppLogo {
     svg: BLUE_LOGO_SVG,
@@ -46,7 +46,7 @@ static BLUE_LOGO: AppLogo = AppLogo {
 };
 
 static GRAPHITE_LOGO: AppLogo = AppLogo {
-    svg: include_bytes!("../design/logo/wireglass-icon-graphite.svg"),
+    svg: include_bytes!("../assets/wireglass-icon-graphite.svg"),
     image: OnceLock::new(),
 };
 
