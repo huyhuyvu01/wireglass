@@ -38,9 +38,6 @@ jobs:
       - name: Check Rust formatting
         run: cargo fmt --check
 
-      - name: Build desktop app
-        run: cargo build --locked
-
       - name: Run Rust tests
         run: cargo test --locked
 
@@ -53,3 +50,32 @@ jobs:
 
       - name: Run Python tests
         run: python -m unittest discover -s tests -v
+
+      - name: Build release executable
+        run: cargo build --release --locked
+
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        run: choco install nsis --version=3.13.0 --yes --no-progress
+
+      - name: Package app and check sidecar
+        run: python packaging/build.py
+
+      - name: Check Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Get-Item target/packages/*-setup.exe
+          $installDir = Join-Path $env:RUNNER_TEMP 'Wireglass installation'
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)" }
+          & (Join-Path $installDir 'wireglass.exe') --check-sidecar
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: target/packages/*
+          archive: false
+          if-no-files-found: error
+          overwrite: true

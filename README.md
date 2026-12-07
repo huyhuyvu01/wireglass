@@ -4,7 +4,13 @@ USB mirroring and control for trusted iPhones and iPads running iOS or iPadOS 27
 
 **Source preview.** Tested on Ubuntu 24.04 with an iPhone 14 Plus. Windows is experimental. iPad and first-time device setup still need hardware testing.
 
-## Ubuntu
+## Downloads
+
+Get the x64 Windows setup `.exe` or Ubuntu 24.04 `.deb` from a successful [Actions run](https://github.com/huyhuyvu01/wireglass/actions/workflows/ci.yml). Both include the Python sidecar and its libraries. Run the Windows installer or install the Ubuntu package with `sudo apt install ./wireglass_*_amd64.deb`. Windows USB access still requires [Apple Mobile Device Support](https://www.apple.com/itunes/download/win64).
+
+## Build from source
+
+### Ubuntu
 
 Install Rust with rustup and use Python 3.12. Run from the repository root.
 
@@ -16,7 +22,7 @@ python3 -m venv .venv
 cargo run --locked
 ```
 
-## Windows (experimental)
+### Windows (experimental)
 
 Install Rust with the MSVC toolchain, Git, Python 3.12 x64, and Visual Studio Build Tools with **Desktop development with C++** and a Windows SDK. For USB, install Apple Mobile Device Support through [iTunes](https://www.apple.com/itunes/download/win64).
 

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Wireglass
+Comment=Mirror and control an iPhone or iPad over USB
+Exec=wireglass
+Icon=io.wireglass.desktop
+StartupWMClass=io.wireglass.desktop
+Categories=Utility;

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use smallvec::smallvec;
 use std::{
     io::{BufReader, BufWriter},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Child, ChildStdin, ChildStdout, Command as Process, Stdio},
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -50,20 +50,8 @@ pub struct Backend {
 
 impl Backend {
     pub fn launch(demo: bool, trace: bool, device: Option<&str>) -> Result<Self> {
-        let root = std::env::var_os("WIREGLASS_ROOT")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
-        let python = std::env::var_os("WIREGLASS_PYTHON")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                root.join(if cfg!(windows) {
-                    ".venv/Scripts/python.exe"
-                } else {
-                    ".venv/bin/python"
-                })
-            });
-        let script = root.join("sidecar/backend.py");
-        let mut process = child_process(&python, &script);
+        let runtime = Runtime::find();
+        let mut process = runtime.worker("backend.py");
         if demo {
             process.arg("--demo");
         }
@@ -73,7 +61,7 @@ impl Backend {
         let mut child = process.spawn().with_context(|| {
             format!(
                 "Could not launch Python at {}. Follow the dependency setup in README.md.",
-                python.display()
+                runtime.python.display()
             )
         })?;
         let mut input = BufWriter::new(child.stdin.take().expect("piped stdin"));
@@ -96,7 +84,7 @@ impl Backend {
 
         let reader_mailbox = mailbox.clone();
         thread::spawn(move || {
-            let result = read_backend(output, &python, &root, &reader_mailbox, trace);
+            let result = read_backend(output, &runtime, &reader_mailbox, trace);
             let _ = child.kill();
             let _ = child.wait();
             if let Err(error) = result {
@@ -121,27 +109,115 @@ impl Backend {
     }
 }
 
-fn child_process(python: &Path, script: &Path) -> Process {
-    let mut process = Process::new(python);
-    process
-        .arg("-u")
-        .arg(script)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        process.creation_flags(CREATE_NO_WINDOW);
+struct Runtime {
+    root: PathBuf,
+    python: PathBuf,
+    packaged: bool,
+}
+
+impl Runtime {
+    fn find() -> Self {
+        let root = std::env::var_os("WIREGLASS_ROOT")
+            .map(PathBuf::from)
+            .or_else(|| {
+                let executable = std::env::current_exe().ok()?;
+                let directory = executable.parent()?;
+                directory
+                    .join("sidecar/backend.py")
+                    .is_file()
+                    .then(|| directory.to_owned())
+            })
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        let packaged = root.join("python-packages").is_dir();
+        let python = std::env::var_os("WIREGLASS_PYTHON")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| match (packaged, cfg!(windows)) {
+                (true, true) => root.join("python/python.exe"),
+                (true, false) => PathBuf::from("/usr/bin/python3.12"),
+                (false, true) => root.join(".venv/Scripts/python.exe"),
+                (false, false) => root.join(".venv/bin/python"),
+            });
+        Self {
+            root,
+            python,
+            packaged,
+        }
     }
-    process
+
+    fn command(&self) -> Process {
+        let mut process = Process::new(&self.python);
+        if self.packaged {
+            process
+                .arg("-s")
+                .arg("-B")
+                .env_remove("PYTHONHOME")
+                .env("PYTHONPATH", self.root.join("python-packages"));
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            process.creation_flags(CREATE_NO_WINDOW);
+        }
+        process
+    }
+
+    fn worker(&self, script: &str) -> Process {
+        let mut process = self.command();
+        process
+            .arg("-u")
+            .arg(self.root.join("sidecar").join(script))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        process
+    }
+}
+
+pub fn check_sidecar() -> Result<()> {
+    let runtime = Runtime::find();
+    ensure!(
+        runtime.packaged,
+        "could not find the adjacent Python bundle"
+    );
+    let status = runtime
+        .command()
+        .current_dir(runtime.root.join("sidecar"))
+        .args(["-c", "import usb"])
+        .status()
+        .context("could not start Python to check USB support")?;
+    ensure!(status.success(), "could not load the USB sidecar");
+
+    let backend = Backend::launch(true, false, Some("recorded"))?;
+    backend.commands.send(Command::Start {
+        session: 1,
+        device: "recorded".into(),
+        dim_on_connect: false,
+    })?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while std::time::Instant::now() < deadline {
+        let updates = backend.drain();
+        if let Some(failure) = updates.failure {
+            return Err(anyhow!(failure));
+        }
+        for event in updates.events {
+            if let Event::Error { message, .. } = event {
+                return Err(anyhow!(message));
+            }
+        }
+        if let Some(picture) = updates.latest {
+            backend.commands.send(Command::Stop { session: 1 })?;
+            println!("Decoded demo frame: {}x{}", picture.width, picture.height);
+            return Ok(());
+        }
+        thread::sleep(std::time::Duration::from_millis(25));
+    }
+    Err(anyhow!("timed out waiting for a decoded demo frame"))
 }
 
 fn read_backend(
     mut output: BufReader<ChildStdout>,
-    python: &Path,
-    root: &Path,
+    runtime: &Runtime,
     mailbox: &Mailbox,
     trace: bool,
 ) -> Result<()> {
@@ -161,7 +237,7 @@ fn read_backend(
         if let Event::Video(video) = event {
             ensure!(video.format == "annex_b", "unsupported video framing");
             if decoder.is_none() {
-                decoder = Some(Decoder::launch(python, &root.join("sidecar/decode.py"))?);
+                decoder = Some(Decoder::launch(runtime)?);
             }
             if let Some(picture) = decoder.as_mut().unwrap().decode(&video, epoch, &payload)? {
                 if trace && (first_picture || last_rotation != Some(picture.rotation)) {
@@ -258,8 +334,9 @@ enum DecodeReply {
 }
 
 impl Decoder {
-    fn launch(python: &Path, script: &Path) -> Result<Self> {
-        let mut child = child_process(python, script)
+    fn launch(runtime: &Runtime) -> Result<Self> {
+        let mut child = runtime
+            .worker("decode.py")
             .spawn()
             .context("could not start the video decoder")?;
         let input = BufWriter::new(child.stdin.take().expect("piped stdin"));

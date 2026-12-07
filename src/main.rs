@@ -24,10 +24,11 @@ fn main() -> Result<()> {
         match arg.as_str() {
             "--demo" => demo = true,
             "--trace" => trace = true,
+            "--check-sidecar" => return backend::check_sidecar(),
             #[cfg(target_os = "linux")]
             "--install-launcher" => return desktop::install_launcher(),
             "-h" | "--help" => {
-                println!("wireglass [--demo] [--trace]");
+                println!("wireglass [--demo] [--trace] [--check-sidecar]");
                 #[cfg(target_os = "linux")]
                 println!("wireglass --install-launcher");
                 return Ok(());
