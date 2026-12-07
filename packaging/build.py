@@ -24,6 +24,7 @@ def run(*args, **kwargs):
 
 
 def bundle_python(app, scratch):
+    modules = app / "python-packages"
     if WINDOWS:
         # setup-python supplies a complete CPython install. Keep the interpreter
         # and stdlib, and install application dependencies into a separate path.
@@ -39,12 +40,13 @@ def bundle_python(app, scratch):
             base / "Lib", runtime / "Lib",
             ignore=shutil.ignore_patterns("site-packages", "__pycache__", "test", "ensurepip"),
         )
+        modules = runtime / "Lib/site-packages"
 
     report = scratch / "pip-report.json"
     run(
         sys.executable, "-m", "pip", "--isolated", "install", "--no-compile",
         "--ignore-installed", "--only-binary=:all:", "--index-url", "https://pypi.org/simple",
-        "--target", app / "python-packages", "--report", report, "-r", ROOT / "requirements.txt",
+        "--target", modules, "--report", report, "-r", ROOT / "requirements.txt",
     )
     return json.loads(report.read_text(encoding="utf-8"))["install"]
 
@@ -55,7 +57,7 @@ def write_notices(app, wheels):
     lines = [f"Wireglass {VERSION} source and build instructions: {source}", ""]
     if WINDOWS:
         lines.append(f"CPython source: https://github.com/python/cpython/tree/v{platform.python_version()}")
-    lines.extend(["Python packages (license files are under python-packages):", ""])
+    lines.extend(["Python packages (licenses are in each package's metadata):", ""])
     for wheel in sorted(wheels, key=lambda entry: entry["metadata"]["name"].lower()):
         name = wheel["metadata"]["name"]
         version = wheel["metadata"]["version"]
@@ -70,7 +72,7 @@ def write_notices(app, wheels):
     target = "x86_64-pc-windows-msvc" if WINDOWS else "x86_64-unknown-linux-gnu"
     metadata = run(
         "cargo", "metadata", "--locked", "--filter-platform", target, "--format-version", "1",
-        capture_output=True, text=True,
+        stdout=subprocess.PIPE,
     )
     for crate in sorted(json.loads(metadata.stdout)["packages"], key=lambda item: item["name"]):
         origin = crate["source"]

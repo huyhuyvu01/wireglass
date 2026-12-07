@@ -128,7 +128,13 @@ impl Runtime {
                     .then(|| directory.to_owned())
             })
             .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
-        let packaged = root.join("python-packages").is_dir();
+        let packaged = root
+            .join(if cfg!(windows) {
+                "python/Lib/site-packages"
+            } else {
+                "python-packages"
+            })
+            .is_dir();
         let python = std::env::var_os("WIREGLASS_PYTHON")
             .map(PathBuf::from)
             .unwrap_or_else(|| match (packaged, cfg!(windows)) {
@@ -147,11 +153,12 @@ impl Runtime {
     fn command(&self) -> Process {
         let mut process = Process::new(&self.python);
         if self.packaged {
-            process
-                .arg("-s")
-                .arg("-B")
-                .env_remove("PYTHONHOME")
-                .env("PYTHONPATH", self.root.join("python-packages"));
+            process.arg("-s").arg("-B").env_remove("PYTHONHOME");
+            if cfg!(windows) {
+                process.env_remove("PYTHONPATH");
+            } else {
+                process.env("PYTHONPATH", self.root.join("python-packages"));
+            }
         }
         #[cfg(windows)]
         {
