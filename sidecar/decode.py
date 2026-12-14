@@ -62,7 +62,9 @@ def decoded_image(frame, display, rotation, landscape_padding):
     else:
         crop_w, crop_h = width, height
 
-    if frame.format.name in ("yuv420p", "yuvj420p", "nv12"):
+    # In portrait, dark feed margins can look like padding as content scrolls.
+    # Keep the geometry-based crop above. Only landscape needs the extra trim.
+    if landscape and frame.format.name in ("yuv420p", "yuvj420p", "nv12"):
         # Encoder padding belongs to the source axes, even when it appears as a
         # top or left strip after rotation. Inspect luma before scaling or rotating.
         plane = frame.planes[0]
@@ -71,25 +73,23 @@ def decoded_image(frame, display, rotation, landscape_padding):
             edge_padding(luma, width, 1, height, plane.line_size),
             edge_padding(luma, height, plane.line_size, width, 1),
         )
-        if landscape:
-            geometry = (width, height, display, rotation)
-            previous = landscape_padding.get(geometry, (0, 0))
-            # Keep the last reliable crop during dark scenes. Hold the wider
-            # crop when the detected boundary shifts by only a pixel or two.
-            padding = tuple(
-                old if new is None or 0 < new < old <= new + 2 else new
-                for old, new in zip(previous, padding)
-            )
-            landscape_padding[geometry] = padding
-            landscape_padding.move_to_end(geometry)
-            if len(landscape_padding) > 8:
-                landscape_padding.popitem(last=False)
-        crop_w = min(crop_w, width - (padding[0] or 0))
-        crop_h = min(crop_h, height - (padding[1] or 0))
+        geometry = (width, height, display, rotation)
+        previous = landscape_padding.get(geometry, (0, 0))
+        # Keep the last reliable crop during dark scenes. Hold the wider
+        # crop when the detected boundary shifts by only a pixel or two.
+        padding = tuple(
+            old if new is None or 0 < new < old <= new + 2 else new
+            for old, new in zip(previous, padding)
+        )
+        landscape_padding[geometry] = padding
+        landscape_padding.move_to_end(geometry)
+        if len(landscape_padding) > 8:
+            landscape_padding.popitem(last=False)
+        crop_w = min(crop_w, width - padding[0])
+        crop_h = min(crop_h, height - padding[1])
 
-    # A landscape display keeps one output size as the encoder changes its
-    # resolution or padding. Scale the active image to the display's aspect ratio.
-    output_w, output_h = (dw, dh) if landscape else (crop_w, crop_h)
+    # Keep one output size per display even when the encoder changes resolution.
+    output_w, output_h = (dw, dh) if dw and dh else (crop_w, crop_h)
     scale = min(1, MAX_EDGE / max(output_w, output_h))
     out_w, out_h = max(1, round(output_w * scale)), max(1, round(output_h * scale))
 

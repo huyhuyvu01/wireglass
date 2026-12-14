@@ -124,6 +124,47 @@ class ProtocolTest(unittest.TestCase):
         backend.until("state", state="live", session=2)
         backend.until("video", session=2, rotation=0, keyframe=True)
 
+    def test_portrait_icons_stay_fixed_during_scrolling_and_resolution_changes(self):
+        decoder = Peer("decode.py")
+        self.addCleanup(decoder.close)
+
+        def feed(height, card=False, half=False):
+            image = Image.new("RGB", (1280, height), "black")
+            if card:
+                # The card's dark margins look like right and bottom padding.
+                image.paste((65, 65, 65), (200, 820, 1256, 2728))
+            # Fixed status icon and bottom control on a 1280 x 2768 screen.
+            image.paste("white", (1090, 44, 1166, 84))
+            image.paste("white", (1120, 2480, 1200, 2560))
+            if half:
+                image = image.resize((640, height // 2))
+            return encode_hevc(image)
+
+        dark = feed(2768)
+        scrolling = feed(2768, card=True)
+        resized = feed(2784, card=True, half=True)
+        for sequence, packet in enumerate([dark, scrolling, resized, dark]):
+            with self.subTest(sequence=sequence):
+                write_message(decoder.process.stdin, {
+                    "type": "video", "session": 1, "epoch": 1, "codec": "hevc",
+                    "rotation": 0, "display_width": 1284, "display_height": 2778,
+                    "received_us": sequence,
+                }, packet)
+                picture, pixels = decoder.until("picture")
+                decoder.until("decoded")
+                self.assertEqual((picture["display_width"], picture["display_height"]), (1284, 2778))
+                size = picture["width"], picture["height"]
+                self.assertEqual(size, (740, 1600))
+                frame = Image.frombytes("RGBA", size, pixels, "raw", "BGRA")
+                icons = frame.getchannel("G").point(lambda value: 255 if value > 160 else 0)
+                bounds = icons.getbbox()
+                self.assertIsNotNone(bounds)
+                # Allow one output pixel of rounding when the stream resizes.
+                expected_bounds = (round(1090 * 740 / 1280), round(44 * 1600 / 2768),
+                                   round(1200 * 740 / 1280), round(2560 * 1600 / 2768))
+                for actual, expected in zip(bounds, expected_bounds):
+                    self.assertAlmostEqual(actual, expected, delta=1)
+
     def test_landscape_display_size_is_stable_during_notification(self):
         decoder = Peer("decode.py")
         self.addCleanup(decoder.close)
