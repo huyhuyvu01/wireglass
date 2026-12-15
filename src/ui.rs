@@ -1,8 +1,8 @@
 use crate::settings::Settings;
 use gpui::{
-    App, AssetSource, Div, ElementId, FontWeight, Global, Hsla, KeyDownEvent, Render, RenderImage,
-    SharedString, Stateful, Svg, Window, WindowAppearance, div, img, linear_color_stop,
-    linear_gradient, prelude::*, px, rgb, svg,
+    App, AssetSource, CursorStyle, Div, ElementId, FontWeight, Global, Hsla, KeyDownEvent,
+    MouseButton, Render, RenderImage, ResizeEdge, SharedString, Stateful, Svg, Window,
+    WindowAppearance, div, img, linear_color_stop, linear_gradient, prelude::*, px, rgb, svg,
 };
 use std::{
     borrow::Cow,
@@ -131,6 +131,12 @@ impl AssetSource for Icons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         // These strokes are rendered by GPUI as a tintable mask.
         let shape = match path {
+            "minimize" => r#"<path d="M5 17h14"/>"#,
+            "maximize" => r#"<rect x="5" y="5" width="14" height="14" rx="1"/>"#,
+            "restore" => {
+                r#"<rect x="4" y="8" width="12" height="12" rx="1"/><path d="M8 5V4h12v12h-1"/>"#
+            }
+            "close" => r#"<path d="M5 5l14 14M19 5 5 19"/>"#,
             "back" => r#"<path d="M19 12H5m7-7-7 7 7 7"/>"#,
             "home" => r#"<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm6 11v-7h6v7"/>"#,
             "app-switcher" => {
@@ -204,6 +210,37 @@ pub fn button(id: impl Into<ElementId>) -> Stateful<Div> {
         .cursor_pointer()
         .tab_index(0)
         .focus_visible(|style| style.border_color(rgb(0x69aaff)))
+}
+
+pub fn resize_handles() -> [Div; 8] {
+    use ResizeEdge::*;
+    let handle = |edge| {
+        let cursor = match edge {
+            Top | Bottom => CursorStyle::ResizeUpDown,
+            Left | Right => CursorStyle::ResizeLeftRight,
+            TopLeft | BottomRight => CursorStyle::ResizeUpLeftDownRight,
+            TopRight | BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+        };
+        div()
+            .absolute()
+            .occlude()
+            .cursor(cursor)
+            .on_mouse_down(MouseButton::Left, move |_, window, _| {
+                window.start_window_resize(edge)
+            })
+    };
+    let edge = px(5.);
+    let corner = px(8.);
+    [
+        handle(Top).top_0().left(corner).right(corner).h(edge),
+        handle(Bottom).bottom_0().left(corner).right(corner).h(edge),
+        handle(Left).left_0().top(corner).bottom(corner).w(edge),
+        handle(Right).right_0().top(corner).bottom(corner).w(edge),
+        handle(TopLeft).top_0().left_0().size(corner),
+        handle(TopRight).top_0().right_0().size(corner),
+        handle(BottomLeft).bottom_0().left_0().size(corner),
+        handle(BottomRight).bottom_0().right_0().size(corner),
+    ]
 }
 
 pub fn text_button(

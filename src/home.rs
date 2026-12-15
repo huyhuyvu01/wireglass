@@ -5,8 +5,8 @@ use crate::{
     viewer::Viewer,
 };
 use gpui::{
-    Context, Div, FocusHandle, FontWeight, Render, SharedString, Subscription, Window,
-    WindowHandle, div, prelude::*, px, rgb,
+    Context, Decorations, Div, FocusHandle, FontWeight, MouseButton, Render, SharedString,
+    Subscription, Window, WindowHandle, div, prelude::*, px, rgb,
 };
 use std::collections::HashMap;
 
@@ -559,9 +559,47 @@ fn close_window(handle: Option<WindowHandle<Viewer>>, cx: &mut gpui::App) {
     }
 }
 
+fn window_controls(window: &Window, theme: &'static Palette) -> Div {
+    let supported = window.window_controls();
+    let control = |icon, label: &'static str, action: fn(&mut Window)| {
+        let button = ui::button(icon)
+            .size(px(28.))
+            .bg(rgb(theme.fill))
+            .hover(move |style| style.bg(rgb(theme.hover)))
+            .active(|style| style.opacity(0.75))
+            .child(ui::icon(icon, 15., rgb(theme.ink)));
+        ui::with_tooltip(ui::activate(button, move |window, _| action(window)), label)
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .ml_3()
+        .pl_3()
+        .border_l_1()
+        .border_color(rgb(theme.line))
+        .when(supported.minimize, |row| {
+            row.child(control("minimize", "Minimize", |window| {
+                window.minimize_window()
+            }))
+        })
+        .when(supported.maximize, |row| {
+            let (icon, label) = if window.is_maximized() {
+                ("restore", "Restore")
+            } else {
+                ("maximize", "Maximize")
+            };
+            row.child(control(icon, label, |window| window.zoom_window()))
+        })
+        .child(control("close", "Close", Window::remove_window))
+}
+
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Palette::home(window);
+        // Some Wayland compositors leave the title bar to the client even when requested.
+        let client_titlebar = matches!(window.window_decorations(), Decorations::Client { .. })
+            && !window.is_fullscreen();
         let home = cx.weak_entity();
         let gear = ui::activate(
             ui::button("settings")
@@ -608,9 +646,27 @@ impl Render for Home {
                 }
             }))
             .child(
-                div().h(px(52.)).flex_none().flex().items_center().justify_between().pl(px(20.)).pr_3()
-                    .child(div().text_size(px(15.)).font_weight(FontWeight::BOLD).child("Wireglass"))
+                div().h(px(52.)).flex_none().flex().items_center().pr_3()
+                    .child(
+                        div().h_full().flex_1().flex().items_center().pl(px(20.))
+                            .text_size(px(15.)).font_weight(FontWeight::BOLD).child("Wireglass")
+                            .when(client_titlebar, |title| {
+                                title.on_mouse_down(MouseButton::Left, |event, window, _| {
+                                    if event.click_count == 2 && window.window_controls().maximize {
+                                        window.zoom_window();
+                                    } else {
+                                        window.start_window_move();
+                                    }
+                                })
+                                .when(window.window_controls().window_menu, |title| {
+                                    title.on_mouse_down(MouseButton::Right, |event, window, _| {
+                                        window.show_window_menu(event.position);
+                                    })
+                                })
+                            })
+                    )
                     .child(ui::with_tooltip(gear, "Settings"))
+                    .when(client_titlebar, |bar| bar.child(window_controls(window, theme)))
             )
             .child(
                 div().id("home-content").min_h_0().flex_1().overflow_y_scroll()
@@ -634,6 +690,9 @@ impl Render for Home {
                     )
                     .when(self.help_open, |content| content.child(self.help(theme)))
             )
+            .when(client_titlebar && !window.is_maximized(), |root| {
+                root.children(ui::resize_handles())
+            })
             .when(self.settings_open, |root| {
                 root.child(
                     div().absolute().top(px(48.)).right_3().occlude()

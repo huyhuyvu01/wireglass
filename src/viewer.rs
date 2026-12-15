@@ -9,7 +9,7 @@ use crate::{
 };
 use gpui::{
     App, Bounds, BoxShadow, Context, Corners, Div, Entity, FocusHandle, FontWeight, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, RenderImage, ResizeEdge,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, RenderImage,
     ScrollWheelEvent, Size, Subscription, Window, WindowBackgroundAppearance, WindowBounds,
     WindowControlArea, WindowDecorations, WindowOptions, canvas, div, fill, linear_color_stop,
     linear_gradient, point, prelude::*, px, rgb, rgba, size,
@@ -1072,52 +1072,11 @@ impl Render for Viewer {
                         window.start_window_move();
                     }),
             )
-            .children(resize_handles())
+            .children(ui::resize_handles())
             .when(self.settings_open, |root| {
                 root.child(self.settings_panel(viewport, cx))
             })
     }
-}
-
-fn resize_handles() -> [Div; 4] {
-    [
-        div()
-            .absolute()
-            .top_0()
-            .left_2()
-            .right_2()
-            .h(px(5.))
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                window.start_window_resize(ResizeEdge::Top)
-            }),
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .w(px(5.))
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                window.start_window_resize(ResizeEdge::Left)
-            }),
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .w(px(5.))
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                window.start_window_resize(ResizeEdge::Right)
-            }),
-        div()
-            .absolute()
-            .bottom_0()
-            .left_2()
-            .right_2()
-            .h(px(5.))
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                window.start_window_resize(ResizeEdge::Bottom)
-            }),
-    ]
 }
 
 fn bezel(tablet: bool) -> f32 {
