@@ -42,6 +42,12 @@ fn main() -> Result<()> {
         .run(move |cx: &mut App| {
             cx.set_global(ui::Preferences::load());
             let bounds = Bounds::centered(None, size(px(600.), px(420.)), cx);
+            // Keep the initial content size when the Wayland surface includes a shadow.
+            let bounds = if cx.compositor_name() == "Wayland" {
+                bounds.dilate(home::FRAME_INSET)
+            } else {
+                bounds
+            };
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),

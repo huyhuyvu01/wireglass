@@ -5,10 +5,12 @@ use crate::{
     viewer::Viewer,
 };
 use gpui::{
-    Context, Decorations, Div, FocusHandle, FontWeight, MouseButton, Render, SharedString,
-    Subscription, Window, WindowHandle, div, prelude::*, px, rgb,
+    BoxShadow, Context, Decorations, Div, FocusHandle, FontWeight, MouseButton, Pixels, Render,
+    SharedString, Subscription, Window, WindowHandle, div, point, prelude::*, px, rgb, rgba,
 };
 use std::collections::HashMap;
+
+pub const FRAME_INSET: Pixels = px(20.);
 
 struct Session {
     id: u32,
@@ -559,6 +561,58 @@ fn close_window(handle: Option<WindowHandle<Viewer>>, cx: &mut gpui::App) {
     }
 }
 
+fn window_frame(content: Div, window: &mut Window, theme: &Palette) -> Div {
+    let Decorations::Client { tiling } = window.window_decorations() else {
+        return content;
+    };
+
+    // GPUI excludes this margin from Wayland window geometry on each untiled edge.
+    window.set_client_inset(FRAME_INSET);
+    let radius = px(12.);
+    let frame = content
+        .border_color(rgb(theme.line))
+        .when(!tiling.top, |frame| frame.border_t_1())
+        .when(!tiling.bottom, |frame| frame.border_b_1())
+        .when(!tiling.left, |frame| frame.border_l_1())
+        .when(!tiling.right, |frame| frame.border_r_1())
+        .when(!tiling.top && !tiling.left, |frame| {
+            frame.rounded_tl(radius)
+        })
+        .when(!tiling.top && !tiling.right, |frame| {
+            frame.rounded_tr(radius)
+        })
+        .when(!tiling.bottom && !tiling.left, |frame| {
+            frame.rounded_bl(radius)
+        })
+        .when(!tiling.bottom && !tiling.right, |frame| {
+            frame.rounded_br(radius)
+        })
+        .when(!tiling.is_tiled(), |frame| {
+            frame.shadow(vec![
+                BoxShadow {
+                    color: rgba(0x00000045).into(),
+                    offset: point(px(0.), px(4.)),
+                    blur_radius: px(6.),
+                    spread_radius: px(0.),
+                },
+                BoxShadow {
+                    color: rgba(0x00000035).into(),
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(2.),
+                    spread_radius: px(0.),
+                },
+            ])
+        });
+
+    div()
+        .size_full()
+        .when(!tiling.top, |root| root.pt(FRAME_INSET))
+        .when(!tiling.bottom, |root| root.pb(FRAME_INSET))
+        .when(!tiling.left, |root| root.pl(FRAME_INSET))
+        .when(!tiling.right, |root| root.pr(FRAME_INSET))
+        .child(frame)
+}
+
 fn window_controls(window: &Window, theme: &'static Palette) -> Div {
     let supported = window.window_controls();
     let control = |icon, label: &'static str, action: fn(&mut Window)| {
@@ -634,7 +688,7 @@ impl Render for Home {
                 });
             },
         );
-        div().size_full().relative().flex().flex_col().bg(rgb(theme.ground))
+        let content = div().size_full().relative().flex().flex_col().bg(rgb(theme.ground))
             .text_color(rgb(theme.ink)).track_focus(&self.focus)
             .on_key_down(cx.listener(|home, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && home.settings_open {
@@ -691,14 +745,15 @@ impl Render for Home {
                     .when(self.help_open, |content| content.child(self.help(theme)))
             )
             .when(client_titlebar && !window.is_maximized(), |root| {
-                root.children(ui::resize_handles())
+                root.child(div().absolute().inset(px(-3.)).children(ui::resize_handles()))
             })
             .when(self.settings_open, |root| {
                 root.child(
                     div().absolute().top(px(48.)).right_3().occlude()
                         .child(ui::settings_panel(theme, cx)),
                 )
-            })
+            });
+        window_frame(content, window, theme)
     }
 }
 
